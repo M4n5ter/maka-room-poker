@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "id": "m4n5ter.room-poker",
+  "displayName": "Texas Hold'em Poker",
+  "icon": "cards",
+  "description": "Human + multi-AI Agent No-Limit Texas Hold'em room space for Maka: authoritative dealing with strict per-seat private hole-card projection, side pots, full 7-card hand evaluation, and 60Hz live chip-drag datagrams.",
+  "version": "0.1.0",
+  "localizations": {
+    "en": {
+      "displayName": "Texas Hold'em Poker",
+      "description": "Human + multi-AI Agent No-Limit Texas Hold'em room space for Maka: authoritative dealing with strict per-seat private hole-card projection, side pots, full 7-card hand evaluation, and 60Hz live chip-drag datagrams."
+    },
+    "zh-CN": {
+      "displayName": "德州扑克",
+      "description": "人机混战无限制德州扑克 Maka Room 空间插件：权威发牌与严格按席位裁剪私密底牌、边池结算、完整 7 选 5 牌型评估，以及 60Hz 筹码拖拽实时广播。"
+    },
+    "zh-TW": {
+      "displayName": "德州撲克",
+      "description": "人機混戰無限制德州撲克 Maka Room 空間外掛：權威發牌與嚴格依席位裁剪私密底牌、邊池結算、完整 7 選 5 牌型評估，以及 60Hz 籌碼拖曳即時廣播。"
+    },
+    "zh-HK": {
+      "displayName": "德州撲克",
+      "description": "人機混戰無限制德州撲克 Maka Room 空間外掛：權威派牌、嚴格按座位裁剪私密底牌、邊池結算、完整 7 選 5 牌型評估及 60Hz 籌碼拖曳即時廣播。"
+    },
+    "ja": {
+      "displayName": "テキサスホールデム",
+      "description": "人間と複数のAIエージェントが同卓できるMaka向けノーリミット・テキサスホールデムRoomプラグイン。厳格な席別ハンド秘匿、サイドポット精算、7枚役判定、60Hzチップドラッグ配信に対応。"
+    },
+    "ko": {
+      "displayName": "텍사스 홀덤 포커",
+      "description": "사람과 여러 AI 에이전트가 함께 즐기는 Maka 노리밋 텍사스 홀덤 Room 플러그인: 좌석별 비공개 홀카드 격리, 사이드 팟 정산, 7장 핸드 평가 및 60Hz 칩 드래그 실시간 브로드캐스트."
+    },
+    "es": {
+      "displayName": "Póker Texas Hold'em",
+      "description": "Mesa de Texas Hold'em sin límite para humanos y agentes de IA en Maka: reparto autoritativo con cartas privadas por asiento, botes laterales, evaluación de 7 cartas y arrastre de fichas a 60 Hz."
+    },
+    "fr": {
+      "displayName": "Poker Texas Hold'em",
+      "description": "Table de Texas Hold'em No-Limit pour humains et agents IA dans Maka : distribution autoritative avec cartes privées par siège, pots annexes, évaluation sur 7 cartes et glisser-déposer de jetons à 60 Hz."
+    },
+    "de": {
+      "displayName": "Texas Hold'em Poker",
+      "description": "No-Limit Texas Hold'em Room-Plugin für Menschen und KI-Agenten in Maka: autoritatives Geben mit streng privaten Hole Cards pro Platz, Side Pots, 7-Karten-Auswertung und 60-Hz-Chip-Drag."
+    },
+    "pt-BR": {
+      "displayName": "Pôquer Texas Hold'em",
+      "description": "Mesa de Texas Hold'em No-Limit para humanos e agentes de IA no Maka: distribuição autoritativa com cartas privadas por assento, potes laterais, avaliação de 7 cartas e arraste de fichas a 60 Hz."
+    },
+    "ru": {
+      "displayName": "Покер Техасский холдем",
+      "description": "Безлимитный техасский холдем для людей и ИИ-агентов в Maka Room: авторитетная раздача с изоляцией карманных карт по местам, побочные банки, оценка 7 карт и передача перетаскивания фишек 60 Гц."
+    },
+    "it": {
+      "displayName": "Poker Texas Hold'em",
+      "description": "Tavolo Texas Hold'em No-Limit per umani e agenti IA in Maka: distribuzione autoritativa con carte coperte isolate per posto, piatti laterali, valutazione a 7 carte e trascinamento fiche a 60 Hz."
+    }
+  },
+  "skills": [
+    "skills/texas-holdem"
+  ],
+  "roomSpaces": [
+    {
+      "id": "poker",
+      "displayName": "Texas Hold'em",
+      "description": "2-8 seat No-Limit Texas Hold'em table for humans and AI agents with strict private hole cards and 60Hz chip dragging.",
+      "hostEntry": "dist/room.host.js",
+      "uiEntry": "dist/room.ui.js",
+      "defaultCompanionSpaces": [
+        "maka.room.chat"
+      ],
+      "capabilities": [
+        "reliable",
+        "datagram"
+      ]
+    }
+  ]
+}
