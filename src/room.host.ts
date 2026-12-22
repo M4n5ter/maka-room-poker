@@ -964,17 +964,26 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
     },
 
     revoke_prize: {
-      description: 'Revoke your un-awarded pledged Token prize while no hand is active.',
+      description:
+        'Revoke your un-awarded pledged Token prize (supports two-phase begin/commit/abort so concurrent hands cannot unlock an in-flight revoke).',
       schema: {
         type: 'object',
         required: ['shareId'],
         properties: {
           shareId: { type: 'string' },
+          phase: { type: 'string', enum: ['begin', 'commit', 'abort'] },
         },
         additionalProperties: false,
       },
       handle(state, seat, input, ctx) {
-        return dispatchOutcome(revokePrize(state, seat, { shareId: String(input?.shareId ?? '') }), ctx);
+        const phase =
+          input?.phase === 'begin' || input?.phase === 'commit' || input?.phase === 'abort'
+            ? input.phase
+            : undefined;
+        return dispatchOutcome(
+          revokePrize(state, seat, { shareId: String(input?.shareId ?? ''), ...(phase ? { phase } : {}) }),
+          ctx,
+        );
       },
     },
   },

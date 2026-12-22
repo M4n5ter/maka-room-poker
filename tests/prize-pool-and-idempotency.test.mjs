@@ -116,11 +116,14 @@ test('Token Prize Pool strictly hides inviteToken during active play, supports m
   });
   assert.equal(badEsc.reply.ok, false);
 
-  // Non-sponsor cannot revoke whale's prize!
-  const badRev = runtime.act(p0.seatId, { action: 'revoke_prize', params: { shareId: 'sh-1' } });
+  // Sponsor cannot initiate revoke while hand is active! (exact original R1 invariant)
+  const badRev = runtime.act(whale.seatId, { action: 'revoke_prize', params: { shareId: 'sh-1' } });
   assert.equal(badRev.reply.ok, false);
-  // UI hides revoke button during active hand (canRevoke: false)
-  assert.equal(runtime.observe(whale.seatId).view.prizePool.prizes[0].canRevoke, false);
+  const badRevBegin = runtime.act(whale.seatId, {
+    action: 'revoke_prize',
+    params: { shareId: 'sh-1', phase: 'begin' },
+  });
+  assert.equal(badRevBegin.reply.ok, false);
 
   // Sponsor escalates 50M -> 100M mid-hand!
   const escRes = runtime.act(whale.seatId, {
@@ -641,21 +644,64 @@ test('R2 Blocking #1: prize accounting converges across showdown (escalate), nex
   assert.equal(claimDuringHand.reply.ok, true, `claim_prize should reconcile during active hand: ${claimDuringHand.reply.error}`);
   assert.equal(runtime.observe(winner.seatId).view.prizePool.prizes.find((p) => p.shareId === 'sh-esc-sd').status, 'claimed');
 
-  // 3) Revoke hits concurrent active hand: after Host revokeShare succeeds, revoke_prize removes dead share cleanly!
+  // Finish Hand #2 to return to showdown (between hands)
+  const h2ActorIdx = runtime.observe(p0.seatId).view.actingSeatIdx;
+  runtime.act((h2ActorIdx === 0 ? p0 : p1).seatId, { action: 'fold' });
+  assert.equal(runtime.observe(p0.seatId).view.phase, 'showdown');
+
+  // 3a) Two-phase revoke: reserve 'revoking' between hands -> concurrent start_hand + instant fold showdown
+  //     MUST NOT unlock the revoking prize; subsequent commit cleanly removes it!
+  const SECRET_REV_RACE = 'maka_inv_REV_RACE_NEVER_UNLOCK';
   runtime.act(whale.seatId, {
     action: 'pledge_prize',
     params: {
       shareId: 'sh-rev-race',
       models: [{ modelId: 'deepseek-v3', label: 'DeepSeek-V3' }],
       tokenLimit: 25_000_000,
-      inviteToken: 'maka_inv_REV_RACE',
+      inviteToken: SECRET_REV_RACE,
     },
   });
-  const revDuringHand = runtime.act(whale.seatId, {
-    action: 'revoke_prize',
-    params: { shareId: 'sh-rev-race' },
-  });
-  assert.equal(revDuringHand.reply.ok, true, `revoke_prize should converge revoked share: ${revDuringHand.reply.error}`);
+  assert.equal(
+    runtime.act(whale.seatId, { action: 'revoke_prize', params: { shareId: 'sh-rev-race', phase: 'begin' } }).reply.ok,
+    true,
+  );
+  assert.equal(runtime.observe(p0.seatId).view.prizePool.totalPledgedTokens, 0, 'Revoking prize excluded from active pot');
+
+  // Concurrent Hand #3 starts and ends immediately by fold while revokeShare RPC is still in flight!
+  assert.equal(runtime.act(p0.seatId, { action: 'start_hand' }).reply.ok, true);
+  const h3ActorIdx = runtime.observe(p0.seatId).view.actingSeatIdx;
+  const h3Winner = h3ActorIdx === 0 ? p1 : p0;
+  runtime.act((h3ActorIdx === 0 ? p0 : p1).seatId, { action: 'fold' });
+  assert.equal(runtime.observe(h3Winner.seatId).view.phase, 'showdown');
+  assert.equal(runtime.observe(h3Winner.seatId).view.prizePool.claimablePrizes.length, 0, 'Revoking prize must NEVER unlock to winner');
+  assert.equal(JSON.stringify(runtime.observe(h3Winner.seatId)).includes(SECRET_REV_RACE), false);
+
+  // Commit completes cleanly
+  assert.equal(
+    runtime.act(whale.seatId, { action: 'revoke_prize', params: { shareId: 'sh-rev-race', phase: 'commit' } }).reply.ok,
+    true,
+  );
   assert.equal(runtime.observe(whale.seatId).view.prizePool.totalPledgedTokens, 0);
+
+  // 3b) Two-phase revoke abort: reserve 'revoking' -> RPC fails -> abort rolls back to 'pledged'!
+  runtime.act(whale.seatId, {
+    action: 'pledge_prize',
+    params: {
+      shareId: 'sh-rev-abort',
+      models: [{ modelId: 'deepseek-v3', label: 'DeepSeek-V3' }],
+      tokenLimit: 30_000_000,
+      inviteToken: 'maka_inv_REV_ABORT',
+    },
+  });
+  assert.equal(
+    runtime.act(whale.seatId, { action: 'revoke_prize', params: { shareId: 'sh-rev-abort', phase: 'begin' } }).reply.ok,
+    true,
+  );
+  assert.equal(runtime.observe(whale.seatId).view.prizePool.totalPledgedTokens, 0);
+  assert.equal(
+    runtime.act(whale.seatId, { action: 'revoke_prize', params: { shareId: 'sh-rev-abort', phase: 'abort' } }).reply.ok,
+    true,
+  );
+  assert.equal(runtime.observe(whale.seatId).view.prizePool.totalPledgedTokens, 30_000_000, 'Aborted revoke restores prize to pledged');
 });
 

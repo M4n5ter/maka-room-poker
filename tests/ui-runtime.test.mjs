@@ -277,9 +277,17 @@ test('WebView SpaceBridge + 6-method modelShare end-to-end flow: sponsor -> mid-
     assert.equal(failedRev.ok, false);
     assert.equal(snap0.view.prizePool.totalPledgedTokens, 10_000_000, 'Table must retain pledged prize when revokeShare RPC fails');
 
-    // Retry once revokeShare succeeds (even if a hand concurrently started!) -> converges cleanly
-    h0.bridge.modelShare.revokeShare = origRevoke;
-    assert.equal((await client0.act('start_hand')).ok, true);
+    // Retry while simulating concurrent start_hand + instant fold DURING async revokeShare RPC!
+    h0.bridge.modelShare.revokeShare = async (input) => {
+      // Hand starts and settles while revokeShare RPC is in flight
+      assert.equal((await client0.act('start_hand')).ok, true);
+      const actCli = snap0.view.actingSeatIdx === 0 ? client0 : client1;
+      assert.equal((await actCli.act('fold')).ok, true);
+      // Neither player unlocked the revoking share!
+      assert.equal(snap0.view.prizePool.claimablePrizes.length, 0);
+      assert.equal(snap1.view.prizePool.claimablePrizes.length, 0);
+      return origRevoke(input);
+    };
     const revRes = await client0.revokeTokenPrize(s2.shareId);
     assert.equal(revRes.ok, true);
     assert.equal(shared.shares.get(s2.shareId).status, 'revoked');

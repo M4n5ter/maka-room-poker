@@ -12,7 +12,8 @@ export interface TokenPrizeModelRef {
   label: string;
 }
 
-export type TokenPrizeStatus = 'pledged' | 'unlocked' | 'claimed' | 'revoked';
+export type TokenPrizeStatus = 'pledged' | 'revoking' | 'unlocked' | 'claimed' | 'revoked';
+export type RevokePrizePhase = 'begin' | 'commit' | 'abort';
 
 export interface TokenPrizeRecord {
   prizeId: string;
@@ -985,9 +986,10 @@ export function claimPrize(
 export function revokePrize(
   state: PokerTableState,
   seat: RoomSeatRef,
-  input: { shareId: string },
+  input: { shareId: string; phase?: RevokePrizePhase },
 ): EngineMutationOutcome {
   const shareId = typeof input.shareId === 'string' ? input.shareId.trim() : '';
+  const phase = input.phase;
   const prize = state.prizes.find((p) => p.shareId === shareId);
   if (!prize) {
     return { ok: false, error: `Prize "${shareId}" not found`, events: [] };
@@ -996,12 +998,56 @@ export function revokePrize(
   if (prize.sponsorActorId !== actorId) {
     return { ok: false, error: 'Only the original sponsor can revoke this prize', events: [] };
   }
-  if (prize.status === 'revoked') {
-    // Idempotent retry convergence when sponsor already revoked this shareId.
+
+  // Two-phase revoke:
+  // 1) phase='begin' (lobby/showdown only): reserves prize as 'revoking' so a concurrent start_hand+fold
+  //    cannot unlock it while modelShare.revokeShare RPC is in flight.
+  // 2) phase='abort' (any phase): rolls a 'revoking' prize back to 'pledged' if revokeShare RPC failed.
+  // 3) phase='commit' (any phase for 'revoking', or lobby/showdown single-shot when phase omitted):
+  //    finalizes status='revoked' and wipes inviteToken.
+  if (phase === 'begin') {
+    if (prize.status === 'revoking') {
+      return { ok: true, events: [] };
+    }
+    if (isHandActive(state.phase)) {
+      return { ok: false, error: 'Cannot revoke a pledged prize while a hand is in progress', events: [] };
+    }
+    if (prize.status !== 'pledged') {
+      return { ok: false, error: 'Only un-awarded pledged prizes can be revoked', events: [] };
+    }
+    prize.status = 'revoking';
+    prize.updatedAtSeq = state.actionSeq;
     return { ok: true, events: [] };
   }
-  if (prize.status !== 'pledged') {
-    return { ok: false, error: 'Only un-awarded pledged prizes can be revoked', events: [] };
+
+  if (phase === 'abort') {
+    if (prize.status === 'pledged') {
+      return { ok: true, events: [] };
+    }
+    if (prize.status !== 'revoking') {
+      return { ok: false, error: 'Only a revoking prize can be aborted', events: [] };
+    }
+    prize.status = 'pledged';
+    prize.updatedAtSeq = state.actionSeq;
+    return { ok: true, events: [] };
+  }
+
+  if (prize.status === 'revoked') {
+    return { ok: true, events: [] };
+  }
+  if (phase === 'commit') {
+    if (prize.status !== 'revoking') {
+      return { ok: false, error: 'Only a reserved revoking prize can be committed', events: [] };
+    }
+  } else {
+    // Single-shot revoke_prize without phase: strictly requires no active hand unless already reserved.
+    if (prize.status === 'pledged') {
+      if (isHandActive(state.phase)) {
+        return { ok: false, error: 'Cannot revoke a pledged prize while a hand is in progress', events: [] };
+      }
+    } else if (prize.status !== 'revoking') {
+      return { ok: false, error: 'Only un-awarded pledged prizes can be revoked', events: [] };
+    }
   }
 
   prize.status = 'revoked';
@@ -1131,8 +1177,10 @@ export function startHand(state: PokerTableState, seat: RoomSeatRef): EngineMuta
     return { ok: false, error: 'At least 2 connected seated players with chips are required', events: [] };
   }
 
-  // Prune old claimed/revoked prizes from prior hands; keep pledged & unclaimed unlocked prizes intact.
-  state.prizes = state.prizes.filter((p) => p.status === 'pledged' || p.status === 'unlocked');
+  // Prune old claimed/revoked prizes from prior hands; keep pledged, revoking, & unclaimed unlocked prizes intact.
+  state.prizes = state.prizes.filter(
+    (p) => p.status === 'pledged' || p.status === 'revoking' || p.status === 'unlocked',
+  );
 
   state.handNumber++;
   state.phase = 'preflop';
@@ -1908,7 +1956,7 @@ export function projectForSeat(state: PokerTableState, seat: RoomSeatRef): SeatP
   let pendingClaimTokens = 0;
 
   const visiblePrizes: PublicTokenPrizeView[] = state.prizes
-    .filter((p) => p.status !== 'revoked')
+    .filter((p) => p.status !== 'revoked' && p.status !== 'revoking')
     .map((p) => {
       const isMySponsor = p.sponsorActorId === viewerActorId;
       const canEscalate = p.status === 'pledged' && isMySponsor;
@@ -1976,7 +2024,11 @@ export function projectForSeat(state: PokerTableState, seat: RoomSeatRef): SeatP
     });
   }
   const myRevocable = state.prizes
-    .filter((p) => p.sponsorActorId === viewerActorId && (p.status === 'pledged' || p.status === 'revoked'))
+    .filter(
+      (p) =>
+        p.sponsorActorId === viewerActorId &&
+        ((p.status === 'pledged' && !handActive) || p.status === 'revoking' || p.status === 'revoked'),
+    )
     .map((p) => p.shareId);
   if (myRevocable.length > 0) {
     legalActions.push({

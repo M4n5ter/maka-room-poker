@@ -297,22 +297,31 @@ export class PokerSpaceClient {
     return { claimed, errors };
   }
 
-  /** High-level Sponsor Revoke flow: revokeShare on Maka FIRST; only once revoked (or already revoked/missing), converge table state via revoke_prize. */
+  /**
+   * Two-phase Sponsor Revoke flow:
+   * 1) Reserve 'revoking' on table (only legal between hands) so a concurrent start_hand + fold cannot unlock it.
+   * 2) Execute modelShare.revokeShare({ shareId }) on Maka.
+   * 3) Commit removal in any phase on success (or already revoked/not found), or abort back to 'pledged' on RPC error.
+   */
   async revokeTokenPrize(shareId: string): Promise<{ ok: boolean; error?: string }> {
     const ms = this.modelShare;
     if (!ms) return { ok: false, error: 'model_share_unavailable' };
+    const beginRes = await this.act('revoke_prize', { shareId, phase: 'begin' }, '');
+    if (!beginRes.ok) {
+      return { ok: false, error: beginRes.error };
+    }
     try {
       await ms.revokeShare({ shareId });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const lower = msg.toLowerCase();
       if (!lower.includes('revoked') && !lower.includes('not found')) {
-        // Real RPC failure: keep table prize intact so user can retry revoking.
+        await this.act('revoke_prize', { shareId, phase: 'abort' }, '');
         return { ok: false, error: msg };
       }
     }
-    const hostRes = await this.act('revoke_prize', { shareId }, '');
-    return hostRes.ok ? { ok: true } : { ok: false, error: hostRes.error };
+    const commitRes = await this.act('revoke_prize', { shareId, phase: 'commit' }, '');
+    return commitRes.ok ? { ok: true } : { ok: false, error: commitRes.error };
   }
 
   dispose(): void {
