@@ -440,7 +440,21 @@ export class SpaceHostRuntime<State = unknown, Config = Record<string, unknown>,
 
     const currentProjection = this.buildSnapshot(seat);
     const currentTurn = currentProjection.turn;
-    if (request.turn !== undefined && request.turn !== '' && request.turn !== currentTurn) {
+    // Out-of-band prize pool & table-talk actions reconcile idempotently by shareId and must never
+    // fail with stale_turn due to concurrent betting progression (prevents Model Share <-> table drift).
+    const TURN_FREE_ACTIONS = new Set([
+      'pledge_prize',
+      'escalate_prize',
+      'revoke_prize',
+      'claim_prize',
+      'table_talk',
+    ]);
+    if (
+      !TURN_FREE_ACTIONS.has(actionName) &&
+      request.turn !== undefined &&
+      request.turn !== '' &&
+      request.turn !== currentTurn
+    ) {
       return empty({
         type: 'action_result',
         requestId: request.requestId,

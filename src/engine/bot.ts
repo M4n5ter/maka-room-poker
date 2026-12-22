@@ -71,13 +71,13 @@ function preflopStrength(holeCards: CardCode[]): number {
   return Math.max(0.05, Math.min(0.99, score));
 }
 
-function postflopStrength(holeCards: CardCode[], communityCards: CardCode[]): number {
+export function evaluateBotHandStrength(holeCards: CardCode[], communityCards: CardCode[]): number {
   const all = [...holeCards, ...communityCards];
   if (all.length < 5) return preflopStrength(holeCards);
   const evald = evaluateBestHand(all);
-  // categoryRank: 0 (high card) .. 9 (royal flush)
+  // HandEvaluation.category: 0 (high_card) .. 9 (royal_flush)
   const baseByCat = [0.22, 0.48, 0.68, 0.78, 0.84, 0.88, 0.93, 0.97, 0.99, 1.0];
-  const base = baseByCat[evald.categoryRank] ?? 0.3;
+  const base = baseByCat[evald.category] ?? 0.22;
   const kickerBonus = ((evald.tiebreakers[0] ?? 7) / 14) * 0.08;
   return Math.min(0.99, base + kickerBonus);
 }
@@ -97,7 +97,7 @@ export function decideBotAction(
   const style = bot.botStyle ?? 'tricky_pro';
   const rawStrength =
     state.communityCards.length >= 3
-      ? postflopStrength(bot.holeCards, state.communityCards)
+      ? evaluateBotHandStrength(bot.holeCards, state.communityCards)
       : preflopStrength(bot.holeCards);
 
   const styleAggro =

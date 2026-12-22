@@ -61,6 +61,8 @@ export interface PublicTokenPrizeView {
 export interface TokenPrizePoolView {
   totalPledgedTokens: number;
   totalClaimableTokens: number;
+  pendingClaimCount: number;
+  pendingClaimTokens: number;
   pledgedCount: number;
   prizes: PublicTokenPrizeView[];
   claimablePrizes: PublicTokenPrizeView[];
@@ -784,7 +786,17 @@ export function pledgePrize(
   if (!Array.isArray(input.models) || input.models.length === 0) {
     return { ok: false, error: 'At least one model must be specified', events: [] };
   }
-  if (state.prizes.some((p) => p.shareId === shareId && p.status !== 'revoked')) {
+  const sponsorActorIdCheck = seat.actorId || seat.seatId;
+  const existing = state.prizes.find((p) => p.shareId === shareId && p.status !== 'revoked');
+  if (existing) {
+    // Idempotent retry convergence for the same sponsor & shareId.
+    if (existing.status === 'pledged' && existing.sponsorActorId === sponsorActorIdCheck) {
+      if (input.tokenLimit > existing.tokenLimit) {
+        existing.tokenLimit = input.tokenLimit;
+        existing.updatedAtSeq = state.actionSeq;
+      }
+      return { ok: true, events: [] };
+    }
     return { ok: false, error: `Prize for shareId "${shareId}" is already pledged`, events: [] };
   }
 
@@ -868,12 +880,16 @@ export function escalatePrize(
   if (prize.sponsorActorId !== actorId) {
     return { ok: false, error: 'Only the original sponsor can escalate this prize', events: [] };
   }
-  if (!Number.isSafeInteger(input.newTokenLimit) || input.newTokenLimit <= prize.tokenLimit) {
+  if (!Number.isSafeInteger(input.newTokenLimit) || input.newTokenLimit < prize.tokenLimit) {
     return {
       ok: false,
       error: `newTokenLimit must be strictly greater than current limit (${prize.tokenLimit})`,
       events: [],
     };
+  }
+  if (input.newTokenLimit === prize.tokenLimit) {
+    // Already converged to requested limit (idempotent retry).
+    return { ok: true, events: [] };
   }
 
   const oldTokenLimit = prize.tokenLimit;
@@ -923,10 +939,17 @@ export function claimPrize(
   if (!prize) {
     return { ok: false, error: `Prize "${shareId}" not found`, events: [] };
   }
+  const actorId = seat.actorId || seat.seatId;
+  if (prize.status === 'claimed' && prize.claimedByActorId === actorId) {
+    // Idempotent retry convergence when winner already claimed this shareId.
+    return { ok: true, events: [] };
+  }
+  if (isHandActive(state.phase)) {
+    return { ok: false, error: 'Prizes can only be claimed between hands or at showdown', events: [] };
+  }
   if (prize.status !== 'unlocked') {
     return { ok: false, error: 'Prize is not unlocked for claiming', events: [] };
   }
-  const actorId = seat.actorId || seat.seatId;
   if (prize.assignedWinnerActorId !== actorId) {
     return { ok: false, error: 'Only the winning seat assigned to this prize can claim it', events: [] };
   }
@@ -967,20 +990,24 @@ export function revokePrize(
   seat: RoomSeatRef,
   input: { shareId: string },
 ): EngineMutationOutcome {
-  if (isHandActive(state.phase)) {
-    return { ok: false, error: 'Cannot revoke a pledged prize while a hand is in progress', events: [] };
-  }
   const shareId = typeof input.shareId === 'string' ? input.shareId.trim() : '';
   const prize = state.prizes.find((p) => p.shareId === shareId);
   if (!prize) {
     return { ok: false, error: `Prize "${shareId}" not found`, events: [] };
   }
-  if (prize.status !== 'pledged') {
-    return { ok: false, error: 'Only un-awarded pledged prizes can be revoked', events: [] };
-  }
   const actorId = seat.actorId || seat.seatId;
   if (prize.sponsorActorId !== actorId) {
     return { ok: false, error: 'Only the original sponsor can revoke this prize', events: [] };
+  }
+  if (prize.status === 'revoked') {
+    // Idempotent retry convergence when sponsor already revoked this shareId.
+    return { ok: true, events: [] };
+  }
+  if (isHandActive(state.phase)) {
+    return { ok: false, error: 'Cannot revoke a pledged prize while a hand is in progress', events: [] };
+  }
+  if (prize.status !== 'pledged') {
+    return { ok: false, error: 'Only un-awarded pledged prizes can be revoked', events: [] };
   }
 
   prize.status = 'revoked';
@@ -1028,45 +1055,69 @@ function unlockPledgedPrizes(
     return da - db;
   });
 
-  const winnerSeats = uniqueWinnerIdx
+  const realWinnerSeats = uniqueWinnerIdx
     .map((idx) => state.seats[idx])
     .filter((s): s is SeatState => s !== null && !s.isBot);
 
-  if (winnerSeats.length === 0) {
-    // Only built-in bots won: roll the Token Jackpot over to the next hand so real invites are never stranded.
-    const totalTokens = pledged.reduce((sum, p) => sum + p.tokenLimit, 0);
-    events.push({
-      kind: 'prize_rollover',
-      payload: { handNumber: state.handNumber, prizeCount: pledged.length, totalTokens },
-    });
-    return;
-  }
+  const unlockedPrizes: TokenPrizeRecord[] = [];
+  const rolledOverPrizes: TokenPrizeRecord[] = [];
+  const assignedWinnersMap = new Map<number, SeatState>();
+  let rrCursor = 0;
 
-  const allWinnerIndices = winnerSeats.map((s) => s.seatIdx);
-  const allWinnerNames = winnerSeats.map((s) => s.displayName);
+  for (const prize of pledged) {
+    // Maka model_share.rs rejects redeeming a share issued by the same Host, so never assign a prize
+    // back to its original sponsorActorId. In split pots with other human winners, prefer non-sponsor humans.
+    const nonSponsorReal = realWinnerSeats.filter((w) => (w.actorId || w.seatId) !== prize.sponsorActorId);
+    const nonSponsorHumans = nonSponsorReal.filter((w) => w.kind === 'human');
+    const eligible = nonSponsorHumans.length > 0 ? nonSponsorHumans : nonSponsorReal;
 
-  for (let i = 0; i < pledged.length; i++) {
-    const prize = pledged[i]!;
-    const recipient = winnerSeats[i % winnerSeats.length]!;
+    if (eligible.length === 0) {
+      // Only the original sponsor (or built-in bots) won: keep status='pledged' so it rolls over cleanly
+      // into the next hand (and the sponsor can still revoke it between hands).
+      rolledOverPrizes.push(prize);
+      continue;
+    }
+
+    const recipient = eligible[rrCursor % eligible.length]!;
+    rrCursor++;
     prize.status = 'unlocked';
     prize.handNumber = state.handNumber;
-    prize.winnerSeatIndices = allWinnerIndices;
-    prize.winnerNames = allWinnerNames;
+    prize.winnerSeatIndices = eligible.map((s) => s.seatIdx);
+    prize.winnerNames = eligible.map((s) => s.displayName);
     prize.assignedWinnerActorId = recipient.actorId || recipient.seatId;
     prize.assignedWinnerName = recipient.displayName;
     prize.updatedAtSeq = state.actionSeq;
+    unlockedPrizes.push(prize);
+    assignedWinnersMap.set(recipient.seatIdx, recipient);
   }
 
-  const totalTokens = pledged.reduce((sum, p) => sum + p.tokenLimit, 0);
-  events.push({
-    kind: 'prize_unlocked',
-    payload: {
-      handNumber: state.handNumber,
-      prizeCount: pledged.length,
-      totalTokens,
-      winners: winnerSeats.map((w) => ({ seatIdx: w.seatIdx, displayName: w.displayName, actorId: w.actorId })),
-    },
-  });
+  if (unlockedPrizes.length > 0) {
+    const totalTokens = unlockedPrizes.reduce((sum, p) => sum + p.tokenLimit, 0);
+    const winners = Array.from(assignedWinnersMap.values());
+    events.push({
+      kind: 'prize_unlocked',
+      payload: {
+        handNumber: state.handNumber,
+        prizeCount: unlockedPrizes.length,
+        totalTokens,
+        winners: winners.map((w) => ({ seatIdx: w.seatIdx, displayName: w.displayName, actorId: w.actorId })),
+      },
+    });
+  }
+
+  if (rolledOverPrizes.length > 0) {
+    const totalTokens = rolledOverPrizes.reduce((sum, p) => sum + p.tokenLimit, 0);
+    const reason = realWinnerSeats.length === 0 ? 'bot_won' : 'sponsor_won';
+    events.push({
+      kind: 'prize_rollover',
+      payload: {
+        handNumber: state.handNumber,
+        prizeCount: rolledOverPrizes.length,
+        totalTokens,
+        reason,
+      },
+    });
+  }
 }
 
 export function startHand(state: PokerTableState, seat: RoomSeatRef): EngineMutationOutcome {
@@ -1083,9 +1134,9 @@ export function startHand(state: PokerTableState, seat: RoomSeatRef): EngineMuta
     }
   }
 
-  const fundedSeats = state.seats.filter((s): s is SeatState => Boolean(s && s.stack > 0));
+  const fundedSeats = state.seats.filter((s): s is SeatState => Boolean(s && s.connected && s.stack > 0));
   if (fundedSeats.length < 2) {
-    return { ok: false, error: 'At least 2 seated players with chips are required', events: [] };
+    return { ok: false, error: 'At least 2 connected seated players with chips are required', events: [] };
   }
 
   // Prune old claimed/revoked prizes from prior hands; keep pledged & unclaimed unlocked prizes intact.
@@ -1107,7 +1158,7 @@ export function startHand(state: PokerTableState, seat: RoomSeatRef): EngineMuta
     s.actedSinceFullRaise = false;
     s.lastAction = null;
     s.speechBubble = null;
-    if (s.stack > 0) {
+    if (s.connected && s.stack > 0) {
       s.inHand = true;
       s.folded = false;
       s.allIn = false;
@@ -1720,7 +1771,7 @@ export function projectForSeat(state: PokerTableState, seat: RoomSeatRef): SeatP
   let maxRaise: number | null = null;
   const legalActions: LegalActionDescriptor[] = [];
 
-  const fundedCount = state.seats.filter((s) => s !== null && (s.stack > 0 || s.isBot)).length;
+  const fundedCount = state.seats.filter((s) => s !== null && s.connected && (s.stack > 0 || s.isBot)).length;
   const openSeats = state.seats
     .map((s, i) => (s === null ? i : -1))
     .filter((i) => i >= 0);
@@ -1855,18 +1906,30 @@ export function projectForSeat(state: PokerTableState, seat: RoomSeatRef): SeatP
     });
   }
 
-  // Strict per-seat Token Prize Pool projection: inviteToken is NEVER leaked to non-winners or while pledged!
+  // Strict per-seat Token Prize Pool projection:
+  // 1) Whenever a hand is active (preflop/flop/turn/river), inviteToken is NEVER projected to ANY seat
+  //    (including prior-hand unclaimed prizes).
+  // 2) Only between hands (waiting/showdown), an unlocked prize reveals inviteToken exclusively to its assigned winner.
+  const handActive = isHandActive(state.phase);
   const viewerActorId = seat.actorId || seat.seatId;
+  let pendingClaimCount = 0;
+  let pendingClaimTokens = 0;
+
   const visiblePrizes: PublicTokenPrizeView[] = state.prizes
     .filter((p) => p.status !== 'revoked')
     .map((p) => {
       const isMySponsor = p.sponsorActorId === viewerActorId;
       const canEscalate = p.status === 'pledged' && isMySponsor;
-      const canRevoke = p.status === 'pledged' && isMySponsor && !isHandActive(state.phase);
-      const canClaim =
+      const canRevoke = p.status === 'pledged' && isMySponsor && !handActive;
+      const isMyUnlocked =
         p.status === 'unlocked' &&
         p.assignedWinnerActorId === viewerActorId &&
         p.inviteToken.length > 0;
+      const canClaim = !handActive && isMyUnlocked;
+      if (handActive && isMyUnlocked) {
+        pendingClaimCount++;
+        pendingClaimTokens += p.tokenLimit;
+      }
       const projected: PublicTokenPrizeView = {
         prizeId: p.prizeId,
         shareId: p.shareId,
@@ -1897,6 +1960,8 @@ export function projectForSeat(state: PokerTableState, seat: RoomSeatRef): SeatP
   const prizePool: TokenPrizePoolView = {
     totalPledgedTokens: pledgedPrizes.reduce((sum, p) => sum + p.tokenLimit, 0),
     totalClaimableTokens: claimablePrizes.reduce((sum, p) => sum + p.tokenLimit, 0),
+    pendingClaimCount,
+    pendingClaimTokens,
     pledgedCount: pledgedPrizes.length,
     prizes: visiblePrizes,
     claimablePrizes,

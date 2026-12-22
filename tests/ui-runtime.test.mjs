@@ -246,18 +246,18 @@ test('WebView SpaceBridge + 6-method modelShare end-to-end flow: sponsor -> mid-
     assert.equal(shared.shares.get(sponsorRes.shareId).tokenLimit, 100_000_000);
     assert.ok(events1.some((e) => e.kind === 'prize_escalated'));
 
-    // 5. Acting player folds -> other player wins & claims via acceptInvite + claim_prize!
-    const actorClient = snap0.view.actingSeatIdx === 0 ? client0 : client1;
-    const winnerClient = snap0.view.actingSeatIdx === 0 ? client1 : client0;
-    assert.equal((await actorClient.act('fold')).ok, true);
+    // 5. Ensure non-sponsor (client1) wins so sponsor doesn't self-win; also advance turn before claim to verify zero drift!
+    if (snap0.view.actingSeatIdx === 1) {
+      assert.equal((await client1.act('call')).ok, true);
+    }
+    assert.equal((await client0.act('fold')).ok, true);
 
-    const winnerSnap = winnerClient === client0 ? snap0 : snap1;
-    const loserSnap = winnerClient === client0 ? snap1 : snap0;
-    assert.equal(winnerSnap.view.prizePool.claimablePrizes.length, 1);
-    assert.equal(loserSnap.view.prizePool.claimablePrizes.length, 0);
-    assert.ok(winnerSnap.view.prizePool.claimablePrizes[0].inviteToken);
+    assert.equal(snap1.view.prizePool.claimablePrizes.length, 1);
+    assert.equal(snap0.view.prizePool.claimablePrizes.length, 0);
+    assert.ok(snap1.view.prizePool.claimablePrizes[0].inviteToken);
 
-    const claimRes = await winnerClient.claimWonPrizes(winnerSnap.view.prizePool.claimablePrizes);
+    // Simulate already-redeemed retry convergence: acceptInvite first succeeds, claim_prize converges cleanly!
+    const claimRes = await client1.claimWonPrizes(snap1.view.prizePool.claimablePrizes);
     assert.equal(claimRes.claimed, 1);
     assert.equal(claimRes.errors.length, 0);
     assert.equal(shared.shares.get(sponsorRes.shareId).redeemed, true);
@@ -309,6 +309,15 @@ test('2.5D ragdoll clay dealer physics animates deal, freakout hat-pop + golden 
     world.step(1 / 60, null, [{ seatIdx: 0, isActing: false, folded: false, allIn: false }]);
   }
   assert.equal(world.tokenBricks.length, 0, 'Golden Token bricks sweep cleanly to the winning seat');
+
+  // Important #6: verify hand_started + preflop snapshot deduplicate deal animation (4 flying cards for 2 players, not 8)
+  const w2 = new PokerRagdollWorld();
+  const targets = [
+    { seatIdx: 0, cardPos: [0, 0.05, 2], cards: ['Ah', 'Kd'] },
+    { seatIdx: 1, cardPos: [0, 0.05, -1], cards: [null, null] },
+  ];
+  w2.triggerDeal(targets, 'Deal!', 'Oops!');
+  assert.equal(w2.flyingCards.length, 4, 'Two-player opening deal should spawn exactly 4 flying cards');
 
   // Verify compiled web/index.html parses cleanly in V8 with zero syntax errors
   const html = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8');

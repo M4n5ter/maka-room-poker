@@ -1,3 +1,4 @@
+import { CHIP_DRAG_DATAGRAM_VERSION } from '../engine/datagram.ts';
 import type { PokerSeatView } from '../engine/table.ts';
 import {
   formatErrorMessage,
@@ -80,6 +81,8 @@ export function mountPokerWebView(
   let snapshot: SnapshotMessage | null = null;
   let prevHandNumber = 0;
   let prevCommunityLen = 0;
+  let dealtAnimationHandNumber = 0;
+  let dealtStreetKey = '';
   let busy = false;
   let raiseAmount = 40;
   let draggingChips = false;
@@ -142,28 +145,45 @@ export function mountPokerWebView(
     }, delayMs);
   }
 
+  function triggerOpeningDealOnce(view: PokerSeatView): void {
+    if (view.handNumber <= 0 || view.handNumber <= dealtAnimationHandNumber) return;
+    dealtAnimationHandNumber = view.handNumber;
+    const msgs = getMessages(locale);
+    const targets = view.seats
+      .filter((s): s is NonNullable<typeof s> => Boolean(s && s.inHand))
+      .map((s) => ({
+        seatIdx: s.seatIdx,
+        cardPos: getSeatWorldAnchor(s.seatIdx, view.mySeatIdx, view.maxSeats).cardPos,
+        cards: s.holeCards ?? [null, null],
+      }));
+    if (targets.length > 0) {
+      world.triggerDeal(targets, msgs.controls.dealerDeal, msgs.controls.dealerFaceplant);
+    }
+  }
+
+  function triggerStreetDealOnce(handNumber: number, cards: string[], prevLen: number): void {
+    if (cards.length <= 0) return;
+    const key = `${handNumber}:${cards.length}`;
+    if (key === dealtStreetKey) return;
+    dealtStreetKey = key;
+    const newCount = Math.max(1, cards.length - prevLen);
+    const startIdx = Math.max(0, cards.length - newCount);
+    world.triggerStreetDeal(cards.slice(startIdx), startIdx);
+  }
+
   function handleEvent(ev: SpaceEventMessage): void {
     const msgs = getMessages(locale);
     const view = snapshot?.view ?? null;
     const payload = ev.payload ?? {};
 
     if (ev.kind === 'hand_started' && view) {
-      const targets = view.seats
-        .filter((s): s is NonNullable<typeof s> => Boolean(s && s.inHand))
-        .map((s) => ({
-          seatIdx: s.seatIdx,
-          cardPos: getSeatWorldAnchor(s.seatIdx, view.mySeatIdx, view.maxSeats).cardPos,
-          cards: s.holeCards ?? [null, null],
-        }));
-      world.triggerDeal(targets, msgs.controls.dealerDeal, msgs.controls.dealerFaceplant);
+      triggerOpeningDealOnce(view);
       return;
     }
 
     if (ev.kind === 'street_dealt' && view) {
       const cards = Array.isArray(payload.communityCards) ? (payload.communityCards as string[]) : view.communityCards;
-      const newCount = Math.max(1, cards.length - prevCommunityLen);
-      const startIdx = Math.max(0, cards.length - newCount);
-      world.triggerStreetDeal(cards.slice(startIdx), startIdx);
+      triggerStreetDealOnce(view.handNumber, cards, prevCommunityLen);
       return;
     }
 
@@ -235,19 +255,10 @@ export function mountPokerWebView(
     }
 
     if (isNewHand) {
-      const msgs = getMessages(locale);
-      const targets = view.seats
-        .filter((s): s is NonNullable<typeof s> => Boolean(s && s.inHand))
-        .map((s) => ({
-          seatIdx: s.seatIdx,
-          cardPos: getSeatWorldAnchor(s.seatIdx, view.mySeatIdx, view.maxSeats).cardPos,
-          cards: s.holeCards ?? [null, null],
-        }));
-      if (world.flyingCards.length === 0) {
-        world.triggerDeal(targets, msgs.controls.dealerDeal, msgs.controls.dealerFaceplant);
-      }
-    } else if (grewBoard && world.flyingCards.length === 0) {
-      world.triggerStreetDeal(view.communityCards.slice(prevCommunityLen), prevCommunityLen);
+      dealtStreetKey = '';
+      triggerOpeningDealOnce(view);
+    } else if (grewBoard) {
+      triggerStreetDealOnce(view.handNumber, view.communityCards, prevCommunityLen);
     }
 
     prevHandNumber = view.handNumber;
@@ -448,7 +459,9 @@ export function mountPokerWebView(
     const claimHtml =
       claimable.length > 0
         ? `<button class="btn btn-claim" data-action="claim-all" ${busy ? 'disabled' : ''}>${escapeHtml(msgs.tokenPot.claimAllBtn(formatTokenCount(pool.totalClaimableTokens)))}</button>`
-        : '';
+        : pool.pendingClaimCount > 0
+          ? `<span class="pending-claim-pill">🎁 ${escapeHtml(formatTokenCount(pool.pendingClaimTokens))} · ${escapeHtml(msgs.phases.showdown)}</span>`
+          : '';
 
     const hasOpenSeat = view.seats.some((s) => s === null);
 
@@ -615,6 +628,7 @@ export function mountPokerWebView(
           const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
           const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
           client.sendChipDrag({
+            version: CHIP_DRAG_DATAGRAM_VERSION,
             seatIdx: me.seatIdx,
             x: nx,
             y: ny,
@@ -789,6 +803,20 @@ export function mountPokerWebView(
       });
     }
 
+    // Compute real viewport safe bounds dynamically from topBar & bottomDock so zero badges clip or overlap!
+    const rootRect = root.getBoundingClientRect();
+    const viewW = rootRect.width || (typeof window !== 'undefined' ? window.innerWidth : 1200);
+    const viewH = rootRect.height || (typeof window !== 'undefined' ? window.innerHeight : 820);
+    const topBarRect = topBar.getBoundingClientRect();
+    const dockRect = bottomDock.getBoundingClientRect();
+    const topSafeY = Math.max(104, (topBarRect.height > 0 ? topBarRect.bottom - rootRect.top : 90) + 18);
+    const dockTopRel = dockRect.height > 0 ? dockRect.top - rootRect.top : viewH - 16;
+    const bottomSafeOpenY = Math.min(viewH - 44, dockTopRel - 28);
+    const bottomSafeSeatY = Math.min(viewH - 60, dockTopRel - 44);
+    const safePadX = 86;
+    const clampX = (x: number) => Math.max(safePadX, Math.min(viewW - safePadX, x));
+    const clampY = (y: number, maxY: number) => Math.max(topSafeY, Math.min(maxY, y));
+
     const winnerSet = new Set(view.lastResult?.winners.map((w) => w.seatIdx) ?? []);
     const handActive = view.phase !== 'waiting' && view.phase !== 'showdown';
 
@@ -800,8 +828,8 @@ export function mountPokerWebView(
           const k = `open-${sa.seatIdx}`;
           items.push({
             key: k,
-            x: sa.badge.x,
-            y: sa.badge.y,
+            x: clampX(sa.badge.x),
+            y: clampY(sa.badge.y, bottomSafeOpenY),
             html: `<button class="anchor-el seat-open-btn" data-anchor-key="${k}" data-sit-seat="${sa.seatIdx}">+ ${escapeHtml(msgs.sitSeat(sa.seatIdx + 1))}</button>`,
           });
         }
@@ -835,8 +863,8 @@ export function mountPokerWebView(
       const bk = `seat-${sa.seatIdx}`;
       items.push({
         key: bk,
-        x: sa.badge.x,
-        y: sa.badge.y,
+        x: clampX(sa.badge.x),
+        y: clampY(sa.badge.y, bottomSafeSeatY),
         html: `<div class="${cls}" data-anchor-key="${bk}">${removeBotBtn}<div class="seat-name-row">${roleBadge}<span>${escapeHtml(seat.displayName)}</span></div><div class="seat-stack">${escapeHtml(formatMoney(seat.stack))}</div>${actLabel ? `<div class="seat-action-tag">${escapeHtml(actLabel)}</div>` : ''}</div>`,
       });
 
@@ -854,8 +882,8 @@ export function mountPokerWebView(
         const bubk = `bub-${sa.seatIdx}`;
         items.push({
           key: bubk,
-          x: sa.bubble.x,
-          y: sa.bubble.y,
+          x: Math.max(96, Math.min(viewW - 96, sa.bubble.x)),
+          y: Math.max(topSafeY - 8, Math.min(bottomSafeSeatY - 38, sa.bubble.y)),
           html: `<div class="anchor-el speech-bubble" data-anchor-key="${bubk}">${escapeHtml(seat.speechBubble.text)}</div>`,
         });
       }

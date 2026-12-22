@@ -294,11 +294,11 @@ export class PokerWebGLRenderer {
     // Oblique ~43 deg high-angle camera framing the entire table + center ragdoll dealer
     const shakeX = (Math.sin(world.time * 53) * 0.24) * world.cameraShake;
     const shakeY = (Math.cos(world.time * 47) * 0.18) * world.cameraShake;
-    const zoomDist = 11.4 - world.cameraZoomPunch * 0.95;
-    const camPos: Vec3 = [shakeX, zoomDist * 0.72 + shakeY, zoomDist * 0.82];
-    const camTarget: Vec3 = [0, 0.12, -0.15];
+    const zoomDist = 13.4 - world.cameraZoomPunch * 0.85;
+    const camPos: Vec3 = [shakeX, zoomDist * 0.72 + shakeY, zoomDist * 0.86];
+    const camTarget: Vec3 = [0, 0.05, 0.12];
 
-    const proj = mat4Perspective(0.68, aspect, 0.2, 60);
+    const proj = mat4Perspective(0.65, aspect, 0.2, 60);
     const viewMat = mat4LookAt(camPos, camTarget, [0, 1, 0]);
     const vp = mat4Multiply(proj, viewMat);
     this.lastVP = vp;
@@ -793,8 +793,17 @@ export class PokerWebGLRenderer {
     const seats: SceneScreenAnchors['seats'] = [];
     for (let i = 0; i < maxSeats; i++) {
       const anchor = getSeatWorldAnchor(i, mySeatIdx, maxSeats);
-      const badge = projectWorldToScreen(vp, anchor.pos[0], 0.15, anchor.pos[2] + (anchor.pos[2] > 0 ? 0.55 : -0.35), this.cssWidth, this.cssHeight);
-      const bubble = projectWorldToScreen(vp, anchor.pos[0], 1.72, anchor.pos[2], this.cssWidth, this.cssHeight);
+      // Keep badge snug against each clay character without pushing bottom seats behind the action dock
+      const badgeOffsetZ = anchor.pos[2] > 1.8 ? 0.18 : anchor.pos[2] > 0 ? 0.34 : -0.25;
+      const badge = projectWorldToScreen(
+        vp,
+        anchor.pos[0] * 0.96,
+        0.16,
+        anchor.pos[2] + badgeOffsetZ,
+        this.cssWidth,
+        this.cssHeight,
+      );
+      const bubble = projectWorldToScreen(vp, anchor.pos[0], 1.68, anchor.pos[2], this.cssWidth, this.cssHeight);
       const bet = projectWorldToScreen(vp, anchor.betPos[0], 0.42, anchor.betPos[2], this.cssWidth, this.cssHeight);
       seats.push({ seatIdx: i, badge, bubble, bet });
     }

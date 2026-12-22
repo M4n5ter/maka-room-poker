@@ -263,8 +263,8 @@ test('split pot distributes multiple pledged Token prizes across winners with st
   const def = pokerSpace.definition;
   const state = def.initialState({ seed: 99, startingStack: 1000, smallBlind: 10, bigBlind: 20 });
   const p0 = makeSeat('p0', 'Alice', 'human');
-  const p1 = makeSeat('p1', 'BobAgent', 'agent');
-  const p2 = makeSeat('p2', 'CharlieLoser', 'human');
+  const p1 = makeSeat('p1', 'Bob', 'human');
+  const p2 = makeSeat('p2', 'CharlieSponsor', 'human');
 
   def.onJoin(state, p0);
   def.onJoin(state, p1);
@@ -338,3 +338,253 @@ test('split pot distributes multiple pledged Token prizes across winners with st
   assert.equal(JSON.stringify(proj2).includes('SECRET_SPLIT_A'), false);
   assert.equal(JSON.stringify(proj2).includes('SECRET_SPLIT_B'), false);
 });
+
+test('Blocking #1: sponsor winning solo rolls prize over cleanly; split pot with another human assigns prize to the non-sponsor human', () => {
+  // Case A: Sponsor wins solo -> prize stays pledged (never stuck in unclaimable unlocked) and sponsor can revoke
+  const runtimeA = pokerSpace.createRuntime({
+    roomId: 'room-b1-solo',
+    spaceId: 'poker',
+    config: { seed: 501, startingStack: 1000, smallBlind: 10, bigBlind: 20 },
+  });
+  const alice = makeSeat('alice', 'AliceSponsor', 'human');
+  const bob = makeSeat('bob', 'BobPlayer', 'human');
+  runtimeA.join(alice);
+  runtimeA.join(bob);
+  runtimeA.act(alice.seatId, { action: 'sit_down' });
+  runtimeA.act(bob.seatId, { action: 'sit_down' });
+
+  const SECRET_SELF = 'maka_inv_ALICE_SELF_50M';
+  assert.equal(
+    runtimeA.act(alice.seatId, {
+      action: 'pledge_prize',
+      params: {
+        shareId: 'sh-alice-self',
+        models: [{ modelId: 'deepseek-r1', label: 'DeepSeek-R1' }],
+        tokenLimit: 50_000_000,
+        inviteToken: SECRET_SELF,
+      },
+    }).reply.ok,
+    true,
+  );
+  runtimeA.act(alice.seatId, { action: 'start_hand' });
+
+  // Make Bob fold so Alice (the sponsor) wins solo!
+  const firstIdx = runtimeA.observe(alice.seatId).view.actingSeatIdx;
+  if (firstIdx === 0) {
+    // Alice calls/checks, then Bob folds
+    const aSnap = runtimeA.observe(alice.seatId);
+    const aAct = aSnap.legalActions.some((a) => a.action === 'call') ? 'call' : 'check';
+    runtimeA.act(alice.seatId, { action: aAct, turn: aSnap.turn });
+  }
+  const bSnap = runtimeA.observe(bob.seatId);
+  const foldRes = runtimeA.act(bob.seatId, { action: 'fold', turn: bSnap.turn });
+  assert.equal(foldRes.reply.ok, true);
+
+  const afterAlice = runtimeA.observe(alice.seatId);
+  assert.equal(afterAlice.view.phase, 'showdown');
+  assert.equal(afterAlice.view.lastResult.winners[0].displayName, 'AliceSponsor');
+  assert.equal(afterAlice.view.prizePool.claimablePrizes.length, 0, 'Sponsor must never be assigned their own prize');
+  assert.equal(afterAlice.view.prizePool.totalPledgedTokens, 50_000_000, 'Prize rolls over as pledged');
+  assert.equal(afterAlice.view.prizePool.prizes[0].status, 'pledged');
+  assert.equal(afterAlice.view.prizePool.prizes[0].canRevoke, true, 'Sponsor can revoke rolled-over prize between hands');
+  assert.equal(JSON.stringify(afterAlice).includes(SECRET_SELF), false);
+
+  // Sponsor revokes cleanly between hands
+  assert.equal(runtimeA.act(alice.seatId, { action: 'revoke_prize', params: { shareId: 'sh-alice-self' } }).reply.ok, true);
+  assert.equal(runtimeA.observe(alice.seatId).view.prizePool.totalPledgedTokens, 0);
+
+  // Case B: Split pot between sponsor (Alice) and another human (Bob) -> Bob gets Alice's sponsored prize!
+  const def = pokerSpace.definition;
+  const state = def.initialState({ seed: 502, startingStack: 1000, smallBlind: 10, bigBlind: 20 });
+  def.onJoin(state, alice);
+  def.onJoin(state, bob);
+  def.actions.sit_down.handle(state, alice, {});
+  def.actions.sit_down.handle(state, bob, {});
+  const SECRET_SPLIT_SELF = 'maka_inv_SPLIT_FOR_BOB';
+  def.actions.pledge_prize.handle(state, alice, {
+    shareId: 'sh-split-self',
+    models: [{ modelId: 'deepseek-r1', label: 'DeepSeek-R1' }],
+    tokenLimit: 40_000_000,
+    inviteToken: SECRET_SPLIT_SELF,
+  });
+  def.actions.start_hand.handle(state, alice, {});
+  state.seats[0].holeCards = ['2c', '3d'];
+  state.seats[1].holeCards = ['2h', '3s'];
+  state.deck.push('Ts', '9c', 'Js', '8c', 'Qs', 'Ks', 'As', '7c');
+  let guard = 0;
+  while (state.phase !== 'showdown' && guard++ < 40) {
+    const seat = state.actingSeatIdx === 0 ? alice : bob;
+    const proj = def.projectForSeat(state, seat);
+    const legal = new Set(proj.legalActions.map((a) => a.action));
+    if (legal.has('check')) def.actions.check.handle(state, seat, { turn: proj.turn });
+    else def.actions.call.handle(state, seat, { turn: proj.turn });
+  }
+  assert.equal(state.lastResult.winners.length, 2);
+  const projAlice = def.projectForSeat(state, alice);
+  const projBob = def.projectForSeat(state, bob);
+  assert.equal(projAlice.view.prizePool.claimablePrizes.length, 0);
+  assert.equal(JSON.stringify(projAlice).includes(SECRET_SPLIT_SELF), false);
+  assert.equal(projBob.view.prizePool.claimablePrizes.length, 1);
+  assert.equal(projBob.view.prizePool.claimablePrizes[0].inviteToken, SECRET_SPLIT_SELF);
+});
+
+test('Blocking #2: active next hand strictly hides inviteToken from prior-hand unclaimed prize until showdown', () => {
+  const runtime = pokerSpace.createRuntime({
+    roomId: 'room-b2-hide',
+    spaceId: 'poker',
+    config: { seed: 601, startingStack: 1000, smallBlind: 10, bigBlind: 20 },
+  });
+  const p0 = makeSeat('p0', 'HumanA', 'human');
+  const p1 = makeSeat('p1', 'HumanB', 'human');
+  const whale = makeSeat('whale', 'SponsorWhale', 'human');
+  runtime.join(p0);
+  runtime.join(p1);
+  runtime.join(whale);
+  runtime.act(p0.seatId, { action: 'sit_down' });
+  runtime.act(p1.seatId, { action: 'sit_down' });
+
+  const SECRET = 'maka_inv_PRIOR_HAND_UNCLAIMED';
+  runtime.act(whale.seatId, {
+    action: 'pledge_prize',
+    params: {
+      shareId: 'sh-prior-1',
+      models: [{ modelId: 'deepseek-r1', label: 'DeepSeek-R1' }],
+      tokenLimit: 60_000_000,
+      inviteToken: SECRET,
+    },
+  });
+
+  // Hand #1: first actor folds -> winner gets unlocked prize at showdown
+  runtime.act(p0.seatId, { action: 'start_hand' });
+  const firstIdx = runtime.observe(p0.seatId).view.actingSeatIdx;
+  const loser = firstIdx === 0 ? p0 : p1;
+  const winner = firstIdx === 0 ? p1 : p0;
+  runtime.act(loser.seatId, { action: 'fold' });
+
+  const sd1 = runtime.observe(winner.seatId);
+  assert.equal(sd1.view.prizePool.claimablePrizes.length, 1);
+  assert.equal(sd1.view.prizePool.claimablePrizes[0].inviteToken, SECRET);
+
+  // Start Hand #2 BEFORE winner claims -> during active preflop, NO seat (including winner!) receives inviteToken!
+  assert.equal(runtime.act(p0.seatId, { action: 'start_hand' }).reply.ok, true);
+  for (const s of [p0, p1, whale]) {
+    const snap = runtime.observe(s.seatId);
+    assert.equal(snap.view.phase, 'preflop');
+    assert.equal(snap.view.prizePool.claimablePrizes.length, 0);
+    assert.equal(JSON.stringify(snap).includes(SECRET), false, `inviteToken leaked during Hand #2 preflop to ${s.displayName}`);
+  }
+  const winnerActiveSnap = runtime.observe(winner.seatId);
+  assert.equal(winnerActiveSnap.view.prizePool.pendingClaimCount, 1);
+  assert.equal(winnerActiveSnap.view.prizePool.pendingClaimTokens, 60_000_000);
+  // Claiming mid-hand is rejected
+  assert.equal(runtime.act(winner.seatId, { action: 'claim_prize', params: { shareId: 'sh-prior-1' } }).reply.ok, false);
+
+  // Finish Hand #2 -> back in showdown, winner's inviteToken is restored and claimable!
+  const act2Idx = runtime.observe(p0.seatId).view.actingSeatIdx;
+  runtime.act((act2Idx === 0 ? p0 : p1).seatId, { action: 'fold' });
+  const sd2 = runtime.observe(winner.seatId);
+  assert.equal(sd2.view.phase, 'showdown');
+  assert.equal(sd2.view.prizePool.claimablePrizes.length, 1);
+  assert.equal(sd2.view.prizePool.claimablePrizes[0].inviteToken, SECRET);
+  assert.equal(runtime.act(winner.seatId, { action: 'claim_prize', params: { shareId: 'sh-prior-1' } }).reply.ok, true);
+});
+
+test('Blocking #3: prize actions (escalate/claim/revoke) are decoupled from betting turn and never drift on stale_turn', () => {
+  const runtime = pokerSpace.createRuntime({
+    roomId: 'room-b3-drift',
+    spaceId: 'poker',
+    config: { seed: 701, startingStack: 1000, smallBlind: 10, bigBlind: 20 },
+  });
+  const p0 = makeSeat('p0', 'HumanA', 'human');
+  const p1 = makeSeat('p1', 'HumanB', 'human');
+  const whale = makeSeat('whale', 'Whale', 'human');
+  runtime.join(p0);
+  runtime.join(p1);
+  runtime.join(whale);
+  runtime.act(p0.seatId, { action: 'sit_down' });
+  runtime.act(p1.seatId, { action: 'sit_down' });
+
+  runtime.act(whale.seatId, {
+    action: 'pledge_prize',
+    params: {
+      shareId: 'sh-drift-1',
+      models: [{ modelId: 'deepseek-r1', label: 'DeepSeek-R1' }],
+      tokenLimit: 50_000_000,
+      inviteToken: 'maka_inv_DRIFT_SAFE',
+    },
+  });
+  runtime.act(p0.seatId, { action: 'start_hand' });
+
+  // Capture old turn BEFORE concurrent betting advances the turn token!
+  const staleTurn = runtime.observe(whale.seatId).turn;
+  const firstIdx = runtime.observe(p0.seatId).view.actingSeatIdx;
+  const actor1 = firstIdx === 0 ? p0 : p1;
+  runtime.act(actor1.seatId, { action: 'call' });
+  const freshTurn = runtime.observe(whale.seatId).turn;
+  assert.notEqual(freshTurn, staleTurn);
+
+  // Even when passing the outdated betting turn token, escalate_prize succeeds without stale_turn!
+  const esc = runtime.act(whale.seatId, {
+    action: 'escalate_prize',
+    params: { shareId: 'sh-drift-1', newTokenLimit: 70_000_000 },
+    turn: staleTurn,
+  });
+  assert.equal(esc.reply.ok, true);
+  assert.equal(runtime.observe(p0.seatId).view.prizePool.totalPledgedTokens, 70_000_000);
+
+  // Idempotent retry at 70M succeeds cleanly with no error
+  const escRetry = runtime.act(whale.seatId, {
+    action: 'escalate_prize',
+    params: { shareId: 'sh-drift-1', newTokenLimit: 70_000_000 },
+    turn: staleTurn,
+  });
+  assert.equal(escRetry.reply.ok, true);
+});
+
+test('Blocking #4: built-in bot postflop hand evaluation clearly separates Straight/Flush/Trips from High Card', async () => {
+  const { evaluateBotHandStrength } = await import('../src/engine/bot.ts');
+  const highCard = evaluateBotHandStrength(['2c', '7d'], ['Ks', '9h', '4s', 'Jd', '3c']);
+  const trips = evaluateBotHandStrength(['9c', '9d'], ['Ks', '9h', '4s', 'Jd', '3c']);
+  const straight = evaluateBotHandStrength(['Tc', 'Qd'], ['Ks', '9h', '4s', 'Jd', '3c']);
+  const flush = evaluateBotHandStrength(['As', '2s'], ['Ks', '9s', '4s', 'Jd', '3c']);
+
+  assert.ok(highCard < 0.35, `Expected High Card < 0.35, got ${highCard}`);
+  assert.ok(trips > 0.78, `Expected Trips > 0.78, got ${trips}`);
+  assert.ok(straight > trips, `Expected Straight (${straight}) > Trips (${trips})`);
+  assert.ok(flush > straight, `Expected Flush (${flush}) > Straight (${straight})`);
+});
+
+test('Important #7: disconnected seated player (connected: false) sits out next hand without stalling table', () => {
+  const runtime = pokerSpace.createRuntime({
+    roomId: 'room-i7-disconnect',
+    spaceId: 'poker',
+    config: { seed: 808, startingStack: 1000, smallBlind: 10, bigBlind: 20 },
+  });
+  const p0 = makeSeat('p0', 'OnlineA', 'human');
+  const p1 = makeSeat('p1', 'OnlineB', 'human');
+  const p2 = makeSeat('p2', 'OfflineC', 'human');
+
+  runtime.join(p0);
+  runtime.join(p1);
+  runtime.join(p2);
+  runtime.act(p0.seatId, { action: 'sit_down' });
+  runtime.act(p1.seatId, { action: 'sit_down' });
+  runtime.act(p2.seatId, { action: 'sit_down' });
+
+  // p2 disconnects before the next hand starts
+  runtime.leave(p2.seatId);
+  assert.equal(runtime.observe(p0.seatId).view.seats[2].connected, false);
+
+  assert.equal(runtime.act(p0.seatId, { action: 'start_hand' }).reply.ok, true);
+  const snap = runtime.observe(p0.seatId);
+  assert.equal(snap.view.seats[2].inHand, false, 'Disconnected seat must sit out');
+  assert.equal(snap.view.seats[2].cardCount, 0, 'Disconnected seat must not be dealt hole cards');
+  assert.notEqual(snap.view.actingSeatIdx, 2, 'Disconnected seat must never be actingSeatIdx');
+
+  // Online players p0 & p1 finish the hand cleanly
+  const firstIdx = snap.view.actingSeatIdx;
+  const actor = firstIdx === 0 ? p0 : p1;
+  assert.equal(runtime.act(actor.seatId, { action: 'fold' }).reply.ok, true);
+  assert.equal(runtime.observe(p0.seatId).view.phase, 'showdown');
+});
+

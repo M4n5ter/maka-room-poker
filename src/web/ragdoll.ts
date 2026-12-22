@@ -118,16 +118,16 @@ export const SEAT_CLAY_COLORS: ReadonlyArray<[number, number, number]> = [
   [0.95, 0.62, 0.35], // tangerine clay
 ];
 
-// Evenly spaced 8-seat oval angles leaving top-center (-Z) open for the ragdoll clay dealer:
+// Symmetrical 8-seat oval angles (4 left + 4 right mirror pairs, 32°-38° apart) leaving 112° top-center open for the ragdoll clay dealer:
 const EVEN_8_ANGLES = [
-  Math.PI * 0.5,   // visual slot 0: bottom center (local hero)
-  Math.PI * 0.72,  // visual slot 1: lower-left
-  Math.PI * 0.96,  // visual slot 2: mid-left
-  Math.PI * 1.22,  // visual slot 3: upper-left
-  Math.PI * 1.78,  // visual slot 4: upper-right
-  Math.PI * 0.04,  // visual slot 5: mid-right
-  Math.PI * 0.28,  // visual slot 6: lower-right
-  Math.PI * 0.61,  // visual slot 7: bottom-left-inner (only used in 8-seat)
+  Math.PI * 0.59,  // visual slot 0: bottom-center-left (hero)
+  Math.PI * 0.78,  // visual slot 1: lower-left
+  Math.PI * 0.98,  // visual slot 2: mid-left
+  Math.PI * 1.19,  // visual slot 3: upper-left
+  Math.PI * 1.81,  // visual slot 4: upper-right
+  Math.PI * 0.02,  // visual slot 5: mid-right
+  Math.PI * 0.22,  // visual slot 6: lower-right
+  Math.PI * 0.41,  // visual slot 7: bottom-center-right
 ];
 
 export function getVisualSlotForSeat(seatIdx: number, mySeatIdx: number | null, maxSeats = 8): number {
@@ -142,26 +142,16 @@ export function getSeatWorldAnchor(
   maxSeats = 8,
 ): { pos: Vec3; cardPos: Vec3; betPos: Vec3; facingYaw: number; angle: number } {
   const slot = getVisualSlotForSeat(seatIdx, mySeatIdx, maxSeats);
-  // Distribute seats symmetrically along the arc from +0.5*PI clockwise, leaving [-1.32*PI..-1.68*PI] clear for dealer
   const arcOrder =
     maxSeats <= 6
-      ? [Math.PI * 0.5, Math.PI * 0.8, Math.PI * 1.14, Math.PI * 1.86, Math.PI * 0.2, Math.PI * 0.35]
-      : [
-          Math.PI * 0.5,
-          Math.PI * 0.72,
-          Math.PI * 0.96,
-          Math.PI * 1.2,
-          Math.PI * 1.8,
-          Math.PI * 0.04,
-          Math.PI * 0.28,
-          Math.PI * 0.61,
-        ];
+      ? [Math.PI * 0.6, Math.PI * 0.88, Math.PI * 1.18, Math.PI * 1.82, Math.PI * 0.12, Math.PI * 0.4]
+      : EVEN_8_ANGLES;
   const angle = arcOrder[slot] ?? EVEN_8_ANGLES[slot % EVEN_8_ANGLES.length]!;
   const ca = Math.cos(angle);
   const sa = Math.sin(angle);
 
-  const rxSeat = TABLE_RX + 0.95;
-  const rzSeat = TABLE_RZ + 0.92;
+  const rxSeat = TABLE_RX + 0.72;
+  const rzSeat = TABLE_RZ + 0.68;
   const px = ca * rxSeat;
   const pz = sa * rzSeat;
   const facingYaw = Math.atan2(-px, -pz);
