@@ -102,15 +102,17 @@ test('runs a 25-hand human + 3 AI agent simulation through SpaceHostRuntime & __
   assert.ok(joinEnv.snapshots[players[0].seatId]);
 });
 
-test('verifies manifest, Rust-compatible content_digest in plugin.maka-plugin, and canvas draw(cx, size)', async () => {
+test('verifies v0.2 manifest, Rust-compatible content_digest in plugin.maka-plugin, and offline WebView asset', async () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'maka.extension.json'), 'utf8'));
   assert.equal(manifest.id, 'm4n5ter.room-poker');
+  assert.equal(manifest.version, '0.2.0');
   assert.equal(manifest.version, pkg.version);
   assert.equal(manifest.roomSpaces.length, 1);
   assert.equal(manifest.roomSpaces[0].id, 'poker');
   assert.equal(manifest.roomSpaces[0].hostEntry, 'dist/room.host.js');
-  assert.equal(manifest.roomSpaces[0].uiEntry, 'dist/room.ui.js');
+  assert.equal(manifest.roomSpaces[0].uiRuntime, 'webview');
+  assert.equal(manifest.roomSpaces[0].uiEntry, 'web/index.html');
   assert.deepEqual(manifest.roomSpaces[0].defaultCompanionSpaces, ['maka.room.chat']);
   assert.deepEqual(manifest.roomSpaces[0].capabilities, ['reliable', 'datagram']);
 
@@ -121,7 +123,7 @@ test('verifies manifest, Rust-compatible content_digest in plugin.maka-plugin, a
   assert.match(bundle.digest, /^sha256-[0-9a-f]{64}$/);
   assert.deepEqual(
     bundle.files.map((f) => f.path),
-    ['dist/room.host.js', 'dist/room.ui.js', 'maka.extension.json', 'skills/texas-holdem/SKILL.md'],
+    ['dist/room.host.js', 'maka.extension.json', 'skills/texas-holdem/SKILL.md', 'web/index.html'],
   );
 
   // Independent re-implementation of platform/packages/src/lib.rs content_digest()
@@ -129,9 +131,11 @@ test('verifies manifest, Rust-compatible content_digest in plugin.maka-plugin, a
   const sorted = [...bundle.files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const hash = crypto.createHash('sha256');
   const len = Buffer.alloc(8);
+  let webHtml = '';
   for (const f of sorted) {
     const p = Buffer.from(f.path, 'utf8');
     const c = Buffer.from(f.content, 'base64');
+    if (f.path === 'web/index.html') webHtml = c.toString('utf8');
     len.writeBigUInt64BE(BigInt(p.length));
     hash.update(len);
     hash.update(p);
@@ -141,47 +145,15 @@ test('verifies manifest, Rust-compatible content_digest in plugin.maka-plugin, a
   }
   assert.equal(bundle.digest, `sha256-${hash.digest('hex')}`);
 
-  // Verify drawPokerTable matches real NSH Canvas draw(cx, size) signature.
-  const { drawPokerTable } = await import('../src/ui/table-canvas.ts');
-  const runtime = pokerSpace.createRuntime({
-    roomId: 'room-draw',
-    spaceId: 'poker',
-    config: { seed: 9, startingStack: 1000, smallBlind: 10, bigBlind: 20 },
-  });
-  const p0 = makeSeat('p0', 'M4n5ter', 'human');
-  const p1 = makeSeat('p1', 'Claude', 'agent');
-  runtime.join(p0);
-  runtime.join(p1);
-  runtime.act(p0.seatId, { action: 'sit_down' });
-  runtime.act(p1.seatId, { action: 'sit_down' });
-  runtime.act(p0.seatId, { action: 'start_hand' });
-  const snap = runtime.observe(p0.seatId);
+  // Verify bundled web/index.html is 100% offline (zero external CDN URLs) and wires SpaceBridge.modelShare.
+  assert.equal(/https?:\/\//i.test(webHtml), false, 'web/index.html must contain zero external CDN URLs');
+  assert.ok(webHtml.includes('stage-canvas'));
+  assert.ok(webHtml.includes('SpaceBridge'));
+  assert.ok(webHtml.includes('modelShare'));
 
-  const calls = [];
-  const fakeCtx = {
-    fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1,
-    font: '', textAlign: 'left', textBaseline: 'alphabetic', shadowColor: '', shadowBlur: 0,
-    save() { calls.push('save'); }, restore() { calls.push('restore'); },
-    clearRect() { calls.push('clearRect'); }, beginPath() {}, closePath() {},
-    moveTo() {}, lineTo() {}, quadraticCurveTo() {}, arc() {}, ellipse() {},
-    rect() {}, fill() { calls.push('fill'); }, stroke() { calls.push('stroke'); },
-    fillRect() { calls.push('fillRect'); }, strokeRect() {},
-    fillText(t) { calls.push(`text:${t}`); },
-    setLineDash() {}, createRadialGradient() { return { addColorStop() {} }; },
-  };
-
+  // Verify datagram helper export stays intact on dist/room.host.js
   const ghost = decodeChipDragDatagram(
     encodeChipDragDatagram({ seatIdx: 1, x: 0.48, y: 0.52, amount: 180, dragging: true }),
   );
-  drawPokerTable(fakeCtx, { width: 960, height: 560 }, {
-    view: snap.view,
-    ghostDrags: [{ ...ghost, updatedAt: Date.now() }],
-    pulsePhase: 1.2,
-    watermark: '无限制德州扑克',
-  });
-
-  assert.ok(calls.includes('clearRect'));
-  assert.ok(calls.includes('text:无限制德州扑克  ·  10/20'));
-  assert.ok(calls.includes('text:$30'));
-  assert.ok(calls.includes('text:$180'));
+  assert.equal(ghost.amount, 180);
 });

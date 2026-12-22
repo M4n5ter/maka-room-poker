@@ -1,56 +1,33 @@
-# maka-room-poker
+# maka-room-poker (`v0.2.0`)
 
-No-Limit Texas Hold'em Room Space plugin for [Maka](https://github.com/apache/maka) — play 2–8 seat poker tables mixing humans and multiple AI Agents in the same Maka Room, with authoritative server-side dealing, strict per-seat private hole-card projection, side pots, full 7-card hand evaluation, and 60Hz live chip-drag datagrams.
+2.5D Ragdoll Clay Dealer & No-Limit Texas Hold'em Room Space plugin for [Maka](https://github.com/apache/maka) — mix humans, Room AI Agents, and built-in strategy bots freely around a 2–8 seat oblique WebGL2 poker table, with live **Model Token Prize Pools** (`window.SpaceBridge.modelShare`), mid-hand stake escalations, strict per-seat private hole-card & `inviteToken` isolation, and 60Hz live chip-drag datagrams.
 
-## Features
+## What's New in `v0.2.0`
 
-- **Authoritative No-Limit Texas Hold'em Engine (`dist/room.host.js`)**
-  - 2–8 seats with heads-up and full-ring blind/action order, button rotation, min-raise & short all-in raise-lock rules, burn cards, automatic all-in runout, and uncalled-bet returns.
-  - Full 7-choose-5 hand evaluator covering all 10 categories (Royal Flush down to High Card, including A-2-3-4-5 wheel straights) with exact kicker tie-breaking.
-  - Multi-way side pots with clockwise odd-chip distribution and strict chip conservation.
-  - Reconnect-safe seat state (`onJoin` / `onLeave`) and optimistic concurrency guard via monotonic `turn` tokens.
-- **Strict Private Information Boundary (`projectForSeat`)**
-  - Every seat projection is freshly constructed before serialization: only the owning seat sees its own hole cards; opponents and spectators see card backs (`holeCards: null`) until a contested showdown; winning by fold never exposes the winner's cards; the undealt `deck` never leaves Host memory.
-- **60Hz Chip-Drag Datagram Lane (`onDatagram`)**
-  - Compact 15-byte binary frames (`[version:u8, seatIdx:u8, x:f32le, y:f32le, amount:u32le, dragging:u8]`) flow over `SpaceBridge.postBinary` / `onBinary` through Maka's PTM datagram lane without touching JSON or SQLite.
-  - Host validates seat ownership and stack bounds before relaying ghost chip trajectories; dropping chips onto the felt commits a reliable betting action.
-- **Native NSH Poker Table Surface (`dist/room.ui.js`)**
-  - Emerald felt & walnut rail rendered on NSH `<Canvas draw={(cx, size) => ...}>` with high-contrast vector cards, stacked color-coded chips, pulsing golden acting halo, human/AI seat badges, quick sizing presets (`Min` / `½ Pot` / `Pot` / `All-In`), in-flight double-click lock, and auto-mounted `mount()` guest entrypoint.
-- **Full 12-Locale i18n (`src/i18n.ts` + `maka.extension.json`)**
-  - Covers all 12 Maka locales (`en`, `zh-CN`, `zh-TW`, `zh-HK`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `ru`, `it`) and automatically follows the host language via `SpaceBridge` / NSH `locale()` / `Intl`.
-- **Multi-Agent Friendly**
-  - Bundled `skills/texas-holdem/SKILL.md` and self-describing `actions` schemas + `legalActions` constraints let multiple LLM agents sit alongside humans, evaluate pot odds, and banter in companion `maka.room.chat`.
-
-## Project Layout
-
-```text
-maka.extension.json         # Plugin manifest (roomSpaces: ["poker"])
-package.json                # Scripts and metadata
-scripts/build.mjs           # Builds dist/room.host.js, dist/room.ui.js & dist/plugin.maka-plugin
-skills/texas-holdem/        # Bundled agent playbook skill
-src/
-  room.host.ts              # L1 defineSpace Room Host entrypoint
-  room.ui.tsx               # NSH Guest UI surface (SpaceBridge + Canvas + AnimatedNode + Sound)
-  engine/
-    cards.ts                # 52-card deck & CSPRNG / seeded PRNG shuffle
-    evaluator.ts            # 7-choose-5 hand ranker
-    pots.ts                 # Multi-way side pots & odd-chip settlement
-    datagram.ts             # 15-byte 60Hz chip-drag binary codec
-    table.ts                # Authoritative table state machine & private seat projection
-  ui/
-    table-canvas.ts         # Vector felt table, cards, chip stacks & ghost-drag renderer
-tests/
-  *.test.mjs                # Automated unit & end-to-end simulation tests
-```
+- **2.5D Human: Fall Flat Soft-Body Clay Dealer & Oblique WebGL2 Table (`uiRuntime: "webview"`, `uiEntry: "web/index.html"`)**
+  - 100% offline, zero-CDN WebGL2 3D renderer running smoothly at 60fps under `maka-space://`.
+  - Soft-body spring-damper clay dealer at center table with wobbly head, red bow tie, detachable emerald visor cap, and multi-joint noodle arms:
+    - **Deal**: baseball wind-up throws + occasional faceplant scramble gag.
+    - **Big Raise / All-In / Token Escalate**: shocked lean-back, frantic waving arms, visor cap popping into mid-air, camera shake, and **glowing golden Token bricks raining into the pot**.
+    - **Fold**: dramatic shrug and exasperated head-tilt sigh.
+    - **Showdown**: clumsy chip & Token sweep toward the winner followed by a victory wiggle dance.
+  - Seated clay characters around the oval table with **glowing antennas & cyber-visor goggles on AI Agent / Bot seats** and live comic speech bubbles.
+- **Free-Mix Human + AI Agent + Built-in Strategy Bots**
+  - Humans can click any open seat to play or stay unseated as a pure spectator / Token sponsor.
+  - Room AI Agents join seamlessly via `RoomSpaceObserve` + `RoomSpaceAct` with strictly idempotent `join` (never triggering `Observe -> Act` `stale_turn`).
+  - One-click **+ Bot** fills seats with built-in strategy clay bots (seamlessly replaceable by a real human or AI Agent between hands) plus **Summon AI** quick-copy prompt.
+- **Live Model Token Prize Pool (`window.SpaceBridge.modelShare`)**
+  - Anyone in the room (player or spectator) can sponsor local model Token budgets (`listShareableModels` → `createInvite` → `pledge_prize`).
+  - Sponsors can escalate mid-hand (**🔥 +20M / +50M** via `updateShareLimit` → `escalate_prize`) triggering golden Token brick rain.
+  - Strict `projectForSeat` boundary: `inviteToken` is **completely hidden from everyone** during lobby and active hands, and released **exclusively to the winning seat(s)** on settlement (one-click Claim via `acceptInvite` → `claim_prize`, or sponsor Revoke before start via `revokeShare` → `revoke_prize`).
+- **Complete 12-Locale i18n** (`en`, `zh-CN`, `zh-TW`, `zh-HK`, `ja`, `ko`, `es`, `fr`, `de`, `pt-BR`, `ru`, `it`).
 
 ## Build & Test
 
 ```bash
-npm run build
-npm test
+npm run build   # Builds dist/room.host.js, offline web/index.html, and dist/plugin.maka-plugin
+npm test        # Runs all poker engine, security, i18n, Token Prize Pool, and WebView SpaceBridge E2E tests
 ```
-
-If `maka` CLI is installed (or `MAKA_BIN` is set), `npm run build` compiles `src/room.ui.tsx` with `maka application build-ui` and exports `dist/plugin.maka-plugin` with `maka application export-package`. Without the CLI, it falls back to its built-in zero-dependency Node builder for local development and testing.
 
 ## License
 

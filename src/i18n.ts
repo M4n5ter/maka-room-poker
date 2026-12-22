@@ -15,7 +15,56 @@ export const SUPPORTED_LOCALES = [
 
 export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
 
-export interface PokerMessages {
+export interface PokerV2Messages {
+  tokenPot: {
+    title: string;
+    emptyTitle: string;
+    totalTokens: (formatted: string) => string;
+    sponsorBtn: string;
+    addStakeBtn: string;
+    escalateBtn: (delta: string) => string;
+    claimAllBtn: (formatted: string) => string;
+    revokeBtn: string;
+    claimedTag: (name: string) => string;
+    unlockedTag: (name: string) => string;
+    rolloverToast: string;
+    modalTitle: string;
+    selectModels: string;
+    selectBudget: string;
+    customBudgetPlaceholder: string;
+    labelPlaceholder: string;
+    confirmPledge: string;
+    cancel: string;
+    loadingModels: string;
+    noModels: string;
+    bridgeUnavailable: string;
+    pledgeSuccess: (formatted: string) => string;
+    escalateSuccess: (delta: string) => string;
+    claimSuccess: (count: number) => string;
+    revokeSuccess: string;
+    sponsorBy: (name: string) => string;
+  };
+  controls: {
+    botTag: string;
+    addBot: string;
+    removeBot: string;
+    summonAgent: string;
+    summonAgentTitle: string;
+    summonAgentCopy: string;
+    summonAgentCopied: string;
+    summonAgentPrompt: string;
+    tauntPlaceholder: string;
+    taunts: readonly [string, string, string, string];
+    dealerDeal: string;
+    dealerAllIn: string;
+    dealerTokenRain: string;
+    dealerFold: string;
+    dealerShowdown: string;
+    dealerFaceplant: string;
+  };
+}
+
+export interface PokerBaseMessages {
   title: string;
   tableWatermark: string;
   handNumber: (n: number) => string;
@@ -99,6 +148,8 @@ export interface PokerMessages {
   };
 }
 
+export type PokerMessages = PokerBaseMessages & PokerV2Messages;
+
 export function normalizeLocale(raw: unknown): SupportedLocale {
   if (typeof raw !== 'string') return 'en';
   const cleaned = raw.trim().replace(/_/g, '-');
@@ -137,7 +188,7 @@ export function normalizeLocale(raw: unknown): SupportedLocale {
   }
 }
 
-const EN: PokerMessages = {
+const EN: PokerBaseMessages = {
   title: "Texas Hold'em",
   tableWatermark: "NO-LIMIT TEXAS HOLD'EM",
   handNumber: (n) => `Hand #${n}`,
@@ -227,7 +278,7 @@ const EN: PokerMessages = {
   },
 };
 
-const ZH_CN: PokerMessages = {
+const ZH_CN: PokerBaseMessages = {
   title: '德州扑克',
   tableWatermark: '无限制德州扑克',
   handNumber: (n) => `第 ${n} 手`,
@@ -317,7 +368,7 @@ const ZH_CN: PokerMessages = {
   },
 };
 
-const ZH_TW: PokerMessages = {
+const ZH_TW: PokerBaseMessages = {
   title: '德州撲克',
   tableWatermark: '無限制德州撲克',
   handNumber: (n) => `第 ${n} 手`,
@@ -407,7 +458,7 @@ const ZH_TW: PokerMessages = {
   },
 };
 
-const ZH_HK: PokerMessages = {
+const ZH_HK: PokerBaseMessages = {
   ...ZH_TW,
   connecting: '正在連接牌桌…',
   dragChips: '拖籌碼落注',
@@ -426,7 +477,7 @@ const ZH_HK: PokerMessages = {
   },
 };
 
-const JA: PokerMessages = {
+const JA: PokerBaseMessages = {
   title: 'テキサスホールデム',
   tableWatermark: 'ノーリミット・テキサスホールデム',
   handNumber: (n) => `第${n}ハンド`,
@@ -516,7 +567,7 @@ const JA: PokerMessages = {
   },
 };
 
-const KO: PokerMessages = {
+const KO: PokerBaseMessages = {
   title: '텍사스 홀덤',
   tableWatermark: '노리밋 텍사스 홀덤',
   handNumber: (n) => `핸드 #${n}`,
@@ -606,7 +657,7 @@ const KO: PokerMessages = {
   },
 };
 
-const ES: PokerMessages = {
+const ES: PokerBaseMessages = {
   title: "Texas Hold'em",
   tableWatermark: "TEXAS HOLD'EM SIN LÍMITE",
   handNumber: (n) => `Mano #${n}`,
@@ -696,7 +747,7 @@ const ES: PokerMessages = {
   },
 };
 
-const FR: PokerMessages = {
+const FR: PokerBaseMessages = {
   title: "Texas Hold'em",
   tableWatermark: "TEXAS HOLD'EM NO-LIMIT",
   handNumber: (n) => `Main #${n}`,
@@ -786,7 +837,7 @@ const FR: PokerMessages = {
   },
 };
 
-const DE: PokerMessages = {
+const DE: PokerBaseMessages = {
   title: "Texas Hold'em",
   tableWatermark: "NO-LIMIT TEXAS HOLD'EM",
   handNumber: (n) => `Hand #${n}`,
@@ -876,7 +927,7 @@ const DE: PokerMessages = {
   },
 };
 
-const PT_BR: PokerMessages = {
+const PT_BR: PokerBaseMessages = {
   title: "Texas Hold'em",
   tableWatermark: "TEXAS HOLD'EM NO-LIMIT",
   handNumber: (n) => `Mão #${n}`,
@@ -966,7 +1017,7 @@ const PT_BR: PokerMessages = {
   },
 };
 
-const RU: PokerMessages = {
+const RU: PokerBaseMessages = {
   title: 'Техасский холдем',
   tableWatermark: 'БЕЗЛИМИТНЫЙ ТЕХАССКИЙ ХОЛДЕМ',
   handNumber: (n) => `Раздача #${n}`,
@@ -1056,7 +1107,7 @@ const RU: PokerMessages = {
   },
 };
 
-const IT: PokerMessages = {
+const IT: PokerBaseMessages = {
   title: "Texas Hold'em",
   tableWatermark: "TEXAS HOLD'EM NO-LIMIT",
   handNumber: (n) => `Mano #${n}`,
@@ -1146,19 +1197,627 @@ const IT: PokerMessages = {
   },
 };
 
+const V2_MESSAGES: Record<SupportedLocale, PokerV2Messages> = {
+  en: {
+    tokenPot: {
+      title: 'Token Prize Pool',
+      emptyTitle: 'Sponsor Token Prize Pool',
+      totalTokens: (f) => `${f} Tokens`,
+      sponsorBtn: '+ Sponsor Tokens',
+      addStakeBtn: '+ Add Stake',
+      escalateBtn: (d) => `🔥 +${d}`,
+      claimAllBtn: (f) => `🎁 Claim Prize Pool (${f} Tokens)`,
+      revokeBtn: 'Revoke',
+      claimedTag: (n) => `Claimed by ${n}`,
+      unlockedTag: (n) => `Won by ${n}`,
+      rolloverToast: 'Bot won — Token jackpot rolls over to next hand!',
+      modalTitle: 'Sponsor Model Token Prize Pool',
+      selectModels: 'Choose local models to share',
+      selectBudget: 'Token budget',
+      customBudgetPlaceholder: 'Custom millions (e.g. 25)',
+      labelPlaceholder: 'Prize label (optional)',
+      confirmPledge: 'Pledge into Pot',
+      cancel: 'Cancel',
+      loadingModels: 'Loading shareable models…',
+      noModels: 'No shareable local models found in Maka Settings.',
+      bridgeUnavailable: 'Model sharing is only available inside Maka.',
+      pledgeSuccess: (f) => `Pledged ${f} Tokens into the pot!`,
+      escalateSuccess: (d) => `Escalated pot by +${d} Tokens!`,
+      claimSuccess: (c) => `Claimed ${c} Token prize(s) into Maka!`,
+      revokeSuccess: 'Token prize revoked.',
+      sponsorBy: (n) => `by ${n}`,
+    },
+    controls: {
+      botTag: 'BOT',
+      addBot: '+ Bot',
+      removeBot: 'Remove Bot',
+      summonAgent: 'Summon AI',
+      summonAgentTitle: 'Bring your Room AI Agent to the table',
+      summonAgentCopy: 'Copy Prompt',
+      summonAgentCopied: 'Copied!',
+      summonAgentPrompt:
+        'Join the poker table via RoomSpaceObserve(spaceId: "poker") and RoomSpaceAct(action: "sit_down"), then play No-Limit Hold\'em with us!',
+      tauntPlaceholder: 'Table talk…',
+      taunts: ['😎 Bluff?', '🔥 All-In!', '🤔 Hmm…', '👏 Nice hand'],
+      dealerDeal: 'Cards flying! Watch your heads!',
+      dealerAllIn: 'WHOA!! ALL-IN CHAOS!!',
+      dealerTokenRain: 'GOLD TOKEN RAIN!! MY HAT!!',
+      dealerFold: '*sigh* Folded again…',
+      dealerShowdown: 'Ship the mountain! Victory wiggle!',
+      dealerFaceplant: 'Oops—almost faceplanted!',
+    },
+  },
+  'zh-CN': {
+    tokenPot: {
+      title: 'Token 奖池',
+      emptyTitle: '赞助 Token 奖池',
+      totalTokens: (f) => `${f} Tokens`,
+      sponsorBtn: '+ 赞助奖池',
+      addStakeBtn: '+ 再赞助一笔',
+      escalateBtn: (d) => `🔥 追加 +${d}`,
+      claimAllBtn: (f) => `🎁 一键领取奖池 (${f} Tokens)`,
+      revokeBtn: '撤回',
+      claimedTag: (n) => `${n} 已领取`,
+      unlockedTag: (n) => `归属 ${n}`,
+      rolloverToast: '内置 Bot 获胜，Token 奖池滚入下一局！',
+      modalTitle: '赞助模型 Token 奖池',
+      selectModels: '选择要共享的本地模型',
+      selectBudget: 'Token 额度',
+      customBudgetPlaceholder: '自定义百万数 (如 25)',
+      labelPlaceholder: '奖池标签（可选）',
+      confirmPledge: '质押进底池',
+      cancel: '取消',
+      loadingModels: '正在读取可共享模型…',
+      noModels: 'Maka 设置中暂无可共享的本地模型。',
+      bridgeUnavailable: '仅在 Maka 客户端内支持模型 Token 共享。',
+      pledgeSuccess: (f) => `已质押 ${f} Tokens 进奖池！`,
+      escalateSuccess: (d) => `上头加码 +${d} Tokens！`,
+      claimSuccess: (c) => `已成功领取 ${c} 份 Token 奖励到 Maka！`,
+      revokeSuccess: '已撤回未领奖品。',
+      sponsorBy: (n) => `赞助人 ${n}`,
+    },
+    controls: {
+      botTag: 'BOT',
+      addBot: '+ 策略 Bot',
+      removeBot: '移出 Bot',
+      summonAgent: '召唤 Agent',
+      summonAgentTitle: '把房间里的 AI Agent 派上牌桌',
+      summonAgentCopy: '复制指令',
+      summonAgentCopied: '已复制！',
+      summonAgentPrompt:
+        '请调用 RoomSpaceObserve(spaceId: "poker") 和 RoomSpaceAct(action: "sit_down") 上桌打德州扑克！',
+      tauntPlaceholder: '喊一句狠话…',
+      taunts: ['😎 偷鸡？', '🔥 梭哈！', '🤔 让我想想…', '👏 好牌！'],
+      dealerDeal: '飞牌来咯，当心脑袋！',
+      dealerAllIn: '卧槽！！全下起飞！！',
+      dealerTokenRain: '天降 Token 金砖！！帽子飞了！！',
+      dealerFold: '唉…又盖牌了',
+      dealerShowdown: '全推给赢家！扭一段庆祝！',
+      dealerFaceplant: '哎哟差点一头栽桌上了！',
+    },
+  },
+  'zh-TW': {
+    tokenPot: {
+      title: 'Token 獎池',
+      emptyTitle: '贊助 Token 獎池',
+      totalTokens: (f) => `${f} Tokens`,
+      sponsorBtn: '+ 贊助獎池',
+      addStakeBtn: '+ 再贊助一筆',
+      escalateBtn: (d) => `🔥 追加 +${d}`,
+      claimAllBtn: (f) => `🎁 一鍵領取獎池 (${f} Tokens)`,
+      revokeBtn: '撤回',
+      claimedTag: (n) => `${n} 已領取`,
+      unlockedTag: (n) => `歸屬 ${n}`,
+      rolloverToast: '內建 Bot 獲勝，Token 獎池滾入下一局！',
+      modalTitle: '贊助模型 Token 獎池',
+      selectModels: '選擇要共享的本地模型',
+      selectBudget: 'Token 額度',
+      customBudgetPlaceholder: '自訂百萬數 (如 25)',
+      labelPlaceholder: '獎池標籤（選填）',
+      confirmPledge: '質押進底池',
+      cancel: '取消',
+      loadingModels: '正在讀取可共享模型…',
+      noModels: 'Maka 設定中尚無可共享的本地模型。',
+      bridgeUnavailable: '僅在 Maka 用戶端內支援模型 Token 共享。',
+      pledgeSuccess: (f) => `已質押 ${f} Tokens 進獎池！`,
+      escalateSuccess: (d) => `上頭加碼 +${d} Tokens！`,
+      claimSuccess: (c) => `已成功領取 ${c} 份 Token 獎勵到 Maka！`,
+      revokeSuccess: '已撤回未領獎品。',
+      sponsorBy: (n) => `贊助人 ${n}`,
+    },
+    controls: {
+      botTag: 'BOT',
+      addBot: '+ 策略 Bot',
+      removeBot: '移出 Bot',
+      summonAgent: '召喚 Agent',
+      summonAgentTitle: '把房間裡的 AI Agent 派上牌桌',
+      summonAgentCopy: '複製指令',
+      summonAgentCopied: '已複製！',
+      summonAgentPrompt:
+        '請呼叫 RoomSpaceObserve(spaceId: "poker") 和 RoomSpaceAct(action: "sit_down") 上桌打德州撲克！',
+      tauntPlaceholder: '喊一句狠話…',
+      taunts: ['😎 詐唬？', '🔥 全下！', '🤔 讓我想想…', '👏 好牌！'],
+      dealerDeal: '飛牌來囉，小心頭頂！',
+      dealerAllIn: '哇塞！！全下起飛！！',
+      dealerTokenRain: '天降 Token 金磚！！帽子飛啦！！',
+      dealerFold: '唉…又蓋牌了',
+      dealerShowdown: '籌碼全推給贏家！跳段慶祝舞！',
+      dealerFaceplant: '哎呀差點一頭栽桌上！',
+    },
+  },
+  'zh-HK': {
+    tokenPot: {
+      title: 'Token 獎池',
+      emptyTitle: '贊助 Token 獎池',
+      totalTokens: (f) => `${f} Tokens`,
+      sponsorBtn: '+ 贊助獎池',
+      addStakeBtn: '+ 再加碼',
+      escalateBtn: (d) => `🔥 加碼 +${d}`,
+      claimAllBtn: (f) => `🎁 一鍵領取獎池 (${f} Tokens)`,
+      revokeBtn: '撤回',
+      claimedTag: (n) => `${n} 已領取`,
+      unlockedTag: (n) => `歸屬 ${n}`,
+      rolloverToast: '內置 Bot 贏咗，Token 獎池滾落下一鋪！',
+      modalTitle: '贊助模型 Token 獎池',
+      selectModels: '揀選要分享嘅本地模型',
+      selectBudget: 'Token 額度',
+      customBudgetPlaceholder: '自訂百萬數 (如 25)',
+      labelPlaceholder: '獎池標籤（可選）',
+      confirmPledge: '放入獎池',
+      cancel: '取消',
+      loadingModels: '讀取緊可分享模型…',
+      noModels: 'Maka 設定未搵到可分享嘅本地模型。',
+      bridgeUnavailable: '只喺 Maka 客戶端支援模型 Token 分享。',
+      pledgeSuccess: (f) => `已放入 ${f} Tokens 入獎池！`,
+      escalateSuccess: (d) => `即場加碼 +${d} Tokens！`,
+      claimSuccess: (c) => `成功領取 ${c} 份 Token 獎品入 Maka！`,
+      revokeSuccess: '已撤回未領獎品。',
+      sponsorBy: (n) => `贊助人 ${n}`,
+    },
+    controls: {
+      botTag: 'BOT',
+      addBot: '+ 策略 Bot',
+      removeBot: '移走 Bot',
+      summonAgent: '叫 Agent 上枱',
+      summonAgentTitle: '派房入面嘅 AI Agent 上枱打牌',
+      summonAgentCopy: '複製指令',
+      summonAgentCopied: '已複製！',
+      summonAgentPrompt:
+        '請用 RoomSpaceObserve(spaceId: "poker") 同 RoomSpaceAct(action: "sit_down") 上枱一齊打德州撲克！',
+      tauntPlaceholder: '講句嘢挑機…',
+      taunts: ['😎 靠嚇？', '🔥 晒冷！', '🤔 諗諗先…', '👏 靚牌！'],
+      dealerDeal: '派牌啦，小心個頭！',
+      dealerAllIn: '嘩！！晒冷大暴走！！',
+      dealerTokenRain: '天降 Token 金磚！！頂帽飛咗！！',
+      dealerFold: '唉…又棄牌',
+      dealerShowdown: '掃晒俾贏家！扭返隻舞！',
+      dealerFaceplant: '哎呀差啲成塊面撻落枱！',
+    },
+  },
+  ja: {
+    tokenPot: {
+      title: 'Token 賞金プール',
+      emptyTitle: 'Token 賞金をスポンサー',
+      totalTokens: (f) => `${f} Tokens`,
+      sponsorBtn: '+ Token協賛',
+      addStakeBtn: '+ 追加協賛',
+      escalateBtn: (d) => `🔥 +${d}`,
+      claimAllBtn: (f) => `🎁 賞金を一括受取 (${f} Tokens)`,
+      revokeBtn: '取り消す',
+      claimedTag: (n) => `${n} が受取済`,
+      unlockedTag: (n) => `勝者: ${n}`,
+      rolloverToast: 'ボット勝利 — Token賞金は次ハンドへキャリーオーバー！',
+      modalTitle: 'モデル Token 賞金プールを協賛',
+      selectModels: '共有するローカルモデルを選択',
+      selectBudget: 'Token 上限',
+      customBudgetPlaceholder: '任意（百万単位 例: 25）',
+      labelPlaceholder: '賞金ラベル（任意）',
+      confirmPledge: 'ポットに投入',
+      cancel: 'キャンセル',
+      loadingModels: '共有可能モデルを読込中…',
+      noModels: 'Maka設定に共有可能なローカルモデルがありません。',
+      bridgeUnavailable: 'モデル共有はMakaクライアント内でのみ利用可能です。',
+      pledgeSuccess: (f) => `${f} Tokens を賞金プールに投入しました！`,
+      escalateSuccess: (d) => `賞金を +${d} Tokens 上乗せしました！`,
+      claimSuccess: (c) => `${c} 件のToken賞金をMakaに受け取りました！`,
+      revokeSuccess: 'Token賞金を取り消しました。',
+      sponsorBy: (n) => `提供: ${n}`,
+    },
+    controls: {
+      botTag: 'BOT',
+      addBot: '+ ボット追加',
+      removeBot: 'ボット削除',
+      summonAgent: 'AI召喚',
+      summonAgentTitle: 'ルーム内のAIエージェントをテーブルへ呼ぶ',
+      summonAgentCopy: 'プロンプトをコピー',
+      summonAgentCopied: 'コピー完了！',
+      summonAgentPrompt:
+        'RoomSpaceObserve(spaceId: "poker") と RoomSpaceAct(action: "sit_down") でポーカーテーブルに着席して参加してください！',
+      tauntPlaceholder: 'ひとこと発言…',
+      taunts: ['😎 ブラフ？', '🔥 オールイン！', '🤔 うーん…', '👏 ナイスハンド'],
+      dealerDeal: 'カード発射！頭上注意！',
+      dealerAllIn: 'うおお！！オールイン祭り！！',
+      dealerTokenRain: '黄金Tokenの雨！！帽子が飛んだ！！',
+      dealerFold: 'はぁ…またフォールドか…',
+      dealerShowdown: 'チップ山ごと勝者へ！勝利ダンス！',
+      dealerFaceplant: 'おっと顔面ダイブ寸前！',
+    },
+  },
+  ko: {
+    tokenPot: {
+      title: 'Token 상금 풀',
+      emptyTitle: 'Token 상금 풀 후원',
+      totalTokens: (f) => `${f} Tokens`,
+      sponsorBtn: '+ Token 후원',
+      addStakeBtn: '+ 추가 후원',
+      escalateBtn: (d) => `🔥 +${d}`,
+      claimAllBtn: (f) => `🎁 상금 한 번에 받기 (${f} Tokens)`,
+      revokeBtn: '철회',
+      claimedTag: (n) => `${n} 수령 완료`,
+      unlockedTag: (n) => `우승: ${n}`,
+      rolloverToast: '봇 승리 — Token 상금이 다음 핸드로 이월됩니다!',
+      modalTitle: '모델 Token 상금 풀 후원',
+      selectModels: '공유할 로컬 모델 선택',
+      selectBudget: 'Token 한도',
+      customBudgetPlaceholder: '직접 입력 (백만 단위 예: 25)',
+      labelPlaceholder: '상금 라벨 (선택)',
+      confirmPledge: '팟에 걸기',
+      cancel: '취소',
+      loadingModels: '공유 가능한 모델 불러오는 중…',
+      noModels: 'Maka 설정에 공유 가능한 로컬 모델이 없습니다.',
+      bridgeUnavailable: '모델 공유는 Maka 클라이언트 안에서만 사용할 수 있습니다.',
+      pledgeSuccess: (f) => `${f} Tokens를 상금 풀에 걸었습니다!`,
+      escalateSuccess: (d) => `상금을 +${d} Tokens 증액했습니다!`,
+      claimSuccess: (c) => `Token 상금 ${c}건을 Maka에 등록했습니다!`,
+      revokeSuccess: 'Token 상금을 철회했습니다.',
+      sponsorBy: (n) => `후원 ${n}`,
+    },
+    controls: {
+      botTag: 'BOT',
+      addBot: '+ 봇 추가',
+      removeBot: '봇 제거',
+      summonAgent: 'AI 소환',
+      summonAgentTitle: '방의 AI 에이전트를 테이블에 앉히기',
+      summonAgentCopy: '프롬프트 복사',
+      summonAgentCopied: '복사됨!',
+      summonAgentPrompt:
+        'RoomSpaceObserve(spaceId: "poker")와 RoomSpaceAct(action: "sit_down")으로 포커 테이블에 합석해서 같이 플레이해요!',
+      tauntPlaceholder: '테이블 토크…',
+      taunts: ['😎 블러핑?', '🔥 올인!', '🤔 고민 중…', '👏 나이스 핸드'],
+      dealerDeal: '카드 날아갑니다! 머리 조심!',
+      dealerAllIn: '으악!! 올인 대폭발!!',
+      dealerTokenRain: '황금 Token 비!! 내 모자!!',
+      dealerFold: '휴… 또 폴드라니…',
+      dealerShowdown: '칩 산더미 배달! 승리 댄스!',
+      dealerFaceplant: '어이쿠 테이블에 코 박을 뻔!',
+    },
+  },
+  es: {
+    tokenPot: {
+      title: 'Bote de Tokens',
+      emptyTitle: 'Patrocinar Bote de Tokens',
+      totalTokens: (f) => `${f} Tokens`,
+      sponsorBtn: '+ Patrocinar',
+      addStakeBtn: '+ Añadir apuesta',
+      escalateBtn: (d) => `🔥 +${d}`,
+      claimAllBtn: (f) => `🎁 Reclamar bote (${f} Tokens)`,
+      revokeBtn: 'Revocar',
+      claimedTag: (n) => `Reclamado por ${n}`,
+      unlockedTag: (n) => `Ganado por ${n}`,
+      rolloverToast: 'Ganó un bot — ¡el bote de Tokens pasa a la siguiente mano!',
+      modalTitle: 'Patrocinar bote de Tokens',
+      selectModels: 'Elige modelos locales a compartir',
+      selectBudget: 'Presupuesto de Tokens',
+      customBudgetPlaceholder: 'Millones personalizados (ej. 25)',
+      labelPlaceholder: 'Etiqueta del premio (opcional)',
+      confirmPledge: 'Aportar al bote',
+      cancel: 'Cancelar',
+      loadingModels: 'Cargando modelos compartibles…',
+      noModels: 'No hay modelos locales compartibles en Ajustes de Maka.',
+      bridgeUnavailable: 'Compartir modelos solo está disponible dentro de Maka.',
+      pledgeSuccess: (f) => `¡Aportados ${f} Tokens al bote!`,
+      escalateSuccess: (d) => `¡Bote aumentado en +${d} Tokens!`,
+      claimSuccess: (c) => `¡${c} premio(s) de Tokens activados en Maka!`,
+      revokeSuccess: 'Premio de Tokens revocado.',
+      sponsorBy: (n) => `por ${n}`,
+    },
+    controls: {
+      botTag: 'BOT',
+      addBot: '+ Bot',
+      removeBot: 'Quitar bot',
+      summonAgent: 'Invocar IA',
+      summonAgentTitle: 'Trae a tu agente IA a la mesa',
+      summonAgentCopy: 'Copiar instrucción',
+      summonAgentCopied: '¡Copiado!',
+      summonAgentPrompt:
+        'Únete a la mesa de póker con RoomSpaceObserve(spaceId: "poker") y RoomSpaceAct(action: "sit_down").',
+      tauntPlaceholder: 'Habla en la mesa…',
+      taunts: ['😎 ¿Farol?', '🔥 ¡All-In!', '🤔 Mmm…', '👏 Buena mano'],
+      dealerDeal: '¡Cartas volando! ¡Cuidado!',
+      dealerAllIn: '¡¡WHOA!! ¡¡CAOS DE ALL-IN!!',
+      dealerTokenRain: '¡¡LLUVIA DE TOKENS!! ¡MI VISERA!',
+      dealerFold: '*suspiro* Otro fold…',
+      dealerShowdown: '¡Todo al ganador! ¡Baile de victoria!',
+      dealerFaceplant: '¡Uy, casi me estampo en el tapete!',
+    },
+  },
+  fr: {
+    tokenPot: {
+      title: 'Cagnotte Tokens',
+      emptyTitle: 'Sponsoriser la cagnotte Tokens',
+      totalTokens: (f) => `${f} Tokens`,
+      sponsorBtn: '+ Sponsoriser',
+      addStakeBtn: '+ Ajouter une mise',
+      escalateBtn: (d) => `🔥 +${d}`,
+      claimAllBtn: (f) => `🎁 Récupérer la cagnotte (${f} Tokens)`,
+      revokeBtn: 'Révoquer',
+      claimedTag: (n) => `Récupéré par ${n}`,
+      unlockedTag: (n) => `Gagné par ${n}`,
+      rolloverToast: 'Un bot gagne — la cagnotte Tokens est reportée !',
+      modalTitle: 'Sponsoriser la cagnotte de Tokens',
+      selectModels: 'Choisir les modèles locaux à partager',
+      selectBudget: 'Budget de Tokens',
+      customBudgetPlaceholder: 'Millions personnalisés (ex. 25)',
+      labelPlaceholder: 'Libellé du lot (optionnel)',
+      confirmPledge: 'Engager dans le pot',
+      cancel: 'Annuler',
+      loadingModels: 'Chargement des modèles partageables…',
+      noModels: 'Aucun modèle local partageable dans les réglages Maka.',
+      bridgeUnavailable: 'Le partage de modèles est uniquement disponible dans Maka.',
+      pledgeSuccess: (f) => `${f} Tokens ajoutés à la cagnotte !`,
+      escalateSuccess: (d) => `Cagnotte augmentée de +${d} Tokens !`,
+      claimSuccess: (c) => `${c} lot(s) de Tokens activés dans Maka !`,
+      revokeSuccess: 'Lot de Tokens révoqué.',
+      sponsorBy: (n) => `par ${n}`,
+    },
+    controls: {
+      botTag: 'BOT',
+      addBot: '+ Bot',
+      removeBot: 'Retirer bot',
+      summonAgent: 'Appeler IA',
+      summonAgentTitle: 'Invitez votre agent IA à table',
+      summonAgentCopy: 'Copier le prompt',
+      summonAgentCopied: 'Copié !',
+      summonAgentPrompt:
+        'Rejoins la table via RoomSpaceObserve(spaceId: "poker") et RoomSpaceAct(action: "sit_down") !',
+      tauntPlaceholder: 'Parler à table…',
+      taunts: ['😎 Bluff ?', '🔥 Tapis !', '🤔 Hmm…', '👏 Bien joué'],
+      dealerDeal: 'Cartes en vol ! Attention les têtes !',
+      dealerAllIn: 'OUAH !! FOLIE ALL-IN !!',
+      dealerTokenRain: 'PLUIE DE TOKENS D\'OR !! MA VISIÈRE !!',
+      dealerFold: '*soupir* Encore couché…',
+      dealerShowdown: 'Tout pour le vainqueur ! Danse !',
+      dealerFaceplant: 'Oups — presque le nez sur le tapis !',
+    },
+  },
+  de: {
+    tokenPot: {
+      title: 'Token-Preispool',
+      emptyTitle: 'Token-Preispool sponsern',
+      totalTokens: (f) => `${f} Tokens`,
+      sponsorBtn: '+ Sponsern',
+      addStakeBtn: '+ Mehr setzen',
+      escalateBtn: (d) => `🔥 +${d}`,
+      claimAllBtn: (f) => `🎁 Preispool einlösen (${f} Tokens)`,
+      revokeBtn: 'Widerrufen',
+      claimedTag: (n) => `Eingelöst von ${n}`,
+      unlockedTag: (n) => `Gewonnen von ${n}`,
+      rolloverToast: 'Bot gewinnt — Token-Jackpot wandert in die nächste Hand!',
+      modalTitle: 'Modell-Token-Preispool sponsern',
+      selectModels: 'Lokale Modelle zum Teilen wählen',
+      selectBudget: 'Token-Budget',
+      customBudgetPlaceholder: 'Eigene Millionen (z. B. 25)',
+      labelPlaceholder: 'Preis-Label (optional)',
+      confirmPledge: 'In den Pot legen',
+      cancel: 'Abbrechen',
+      loadingModels: 'Lade teilbare Modelle…',
+      noModels: 'Keine teilbaren lokalen Modelle in den Maka-Einstellungen.',
+      bridgeUnavailable: 'Modell-Sharing ist nur direkt in Maka verfügbar.',
+      pledgeSuccess: (f) => `${f} Tokens in den Pot gelegt!`,
+      escalateSuccess: (d) => `Pot um +${d} Tokens erhöht!`,
+      claimSuccess: (c) => `${c} Token-Preis(e) in Maka aktiviert!`,
+      revokeSuccess: 'Token-Preis widerrufen.',
+      sponsorBy: (n) => `von ${n}`,
+    },
+    controls: {
+      botTag: 'BOT',
+      addBot: '+ Bot',
+      removeBot: 'Bot entfernen',
+      summonAgent: 'KI rufen',
+      summonAgentTitle: 'Setze deinen KI-Agenten an den Tisch',
+      summonAgentCopy: 'Prompt kopieren',
+      summonAgentCopied: 'Kopiert!',
+      summonAgentPrompt:
+        'Setz dich mit RoomSpaceObserve(spaceId: "poker") und RoomSpaceAct(action: "sit_down") an den Pokertisch!',
+      tauntPlaceholder: 'Tischspruch…',
+      taunts: ['😎 Bluff?', '🔥 All-In!', '🤔 Hmm…', '👏 Starke Hand'],
+      dealerDeal: 'Karten fliegen! Köpfe einziehen!',
+      dealerAllIn: 'WHOA!! ALL-IN-CHAOS!!',
+      dealerTokenRain: 'GOLD-TOKEN-REGEN!! MEIN HUT!!',
+      dealerFold: '*seufz* Schon wieder gefoldet…',
+      dealerShowdown: 'Alles zum Sieger! Siegestanz!',
+      dealerFaceplant: 'Ups — fast auf den Filz geklatscht!',
+    },
+  },
+  'pt-BR': {
+    tokenPot: {
+      title: 'Prêmio em Tokens',
+      emptyTitle: 'Patrocinar Prêmio em Tokens',
+      totalTokens: (f) => `${f} Tokens`,
+      sponsorBtn: '+ Patrocinar',
+      addStakeBtn: '+ Adicionar mais',
+      escalateBtn: (d) => `🔥 +${d}`,
+      claimAllBtn: (f) => `🎁 Resgatar Prêmio (${f} Tokens)`,
+      revokeBtn: 'Revogar',
+      claimedTag: (n) => `Resgatado por ${n}`,
+      unlockedTag: (n) => `Vencido por ${n}`,
+      rolloverToast: 'Bot venceu — o prêmio em Tokens acumula para a próxima mão!',
+      modalTitle: 'Patrocinar Prêmio em Tokens',
+      selectModels: 'Escolha modelos locais para compartilhar',
+      selectBudget: 'Limite de Tokens',
+      customBudgetPlaceholder: 'Milhões personalizados (ex. 25)',
+      labelPlaceholder: 'Rótulo do prêmio (opcional)',
+      confirmPledge: 'Apostar no pote',
+      cancel: 'Cancelar',
+      loadingModels: 'Carregando modelos compartilháveis…',
+      noModels: 'Nenhum modelo local compartilhável nos Ajustes do Maka.',
+      bridgeUnavailable: 'Compartilhamento de modelos só funciona dentro do Maka.',
+      pledgeSuccess: (f) => `${f} Tokens adicionados ao pote!`,
+      escalateSuccess: (d) => `Pote aumentado em +${d} Tokens!`,
+      claimSuccess: (c) => `${c} prêmio(s) de Tokens ativados no Maka!`,
+      revokeSuccess: 'Prêmio de Tokens revogado.',
+      sponsorBy: (n) => `por ${n}`,
+    },
+    controls: {
+      botTag: 'BOT',
+      addBot: '+ Bot',
+      removeBot: 'Remover Bot',
+      summonAgent: 'Chamar IA',
+      summonAgentTitle: 'Traga seu agente IA para a mesa',
+      summonAgentCopy: 'Copiar comando',
+      summonAgentCopied: 'Copiado!',
+      summonAgentPrompt:
+        'Entre na mesa de pôquer com RoomSpaceObserve(spaceId: "poker") e RoomSpaceAct(action: "sit_down")!',
+      tauntPlaceholder: 'Falar na mesa…',
+      taunts: ['😎 Blefe?', '🔥 All-In!', '🤔 Hmm…', '👏 Bela mão'],
+      dealerDeal: 'Cartas voando! Abaixa a cabeça!',
+      dealerAllIn: 'UAU!! CAOS DE ALL-IN!!',
+      dealerTokenRain: 'CHUVA DE TOKENS!! MEU BONÉ!!',
+      dealerFold: '*suspiro* Correu de novo…',
+      dealerShowdown: 'Tudo pro campeão! Dancinha da vitória!',
+      dealerFaceplant: 'Opa — quase dei de cara na mesa!',
+    },
+  },
+  ru: {
+    tokenPot: {
+      title: 'Призовой пул токенов',
+      emptyTitle: 'Спонсировать пул токенов',
+      totalTokens: (f) => `${f} токенов`,
+      sponsorBtn: '+ Внести токены',
+      addStakeBtn: '+ Добавить ещё',
+      escalateBtn: (d) => `🔥 +${d}`,
+      claimAllBtn: (f) => `🎁 Забрать пул (${f} токенов)`,
+      revokeBtn: 'Отозвать',
+      claimedTag: (n) => `Забрал ${n}`,
+      unlockedTag: (n) => `Победитель: ${n}`,
+      rolloverToast: 'Победил бот — джекпот токенов переходит в следующую раздачу!',
+      modalTitle: 'Спонсировать призовой пул токенов',
+      selectModels: 'Выберите локальные модели',
+      selectBudget: 'Лимит токенов',
+      customBudgetPlaceholder: 'Своё число млн (напр. 25)',
+      labelPlaceholder: 'Название приза (необяз.)',
+      confirmPledge: 'Внести в банк',
+      cancel: 'Отмена',
+      loadingModels: 'Загрузка доступных моделей…',
+      noModels: 'В настройках Maka нет локальных моделей для шеринга.',
+      bridgeUnavailable: 'Шеринг моделей доступен только внутри Maka.',
+      pledgeSuccess: (f) => `В пул внесено ${f} токенов!`,
+      escalateSuccess: (d) => `Ставка повышена на +${d} токенов!`,
+      claimSuccess: (c) => `Активировано призов токенов в Maka: ${c}!`,
+      revokeSuccess: 'Приз токенов отозван.',
+      sponsorBy: (n) => `от ${n}`,
+    },
+    controls: {
+      botTag: 'БОТ',
+      addBot: '+ Бот',
+      removeBot: 'Убрать бота',
+      summonAgent: 'Позвать ИИ',
+      summonAgentTitle: 'Посадить ИИ-агента комнаты за стол',
+      summonAgentCopy: 'Копировать промпт',
+      summonAgentCopied: 'Скопировано!',
+      summonAgentPrompt:
+        'Присоединяйся к столу через RoomSpaceObserve(spaceId: "poker") и RoomSpaceAct(action: "sit_down")!',
+      tauntPlaceholder: 'Реплика за столом…',
+      taunts: ['😎 Блеф?', '🔥 Олл-ин!', '🤔 Хмм…', '👏 Хорошая рука'],
+      dealerDeal: 'Карты летят! Береги голову!',
+      dealerAllIn: 'ОГО!! ОЛЛ-ИН БЕЗУМИЕ!!',
+      dealerTokenRain: 'ДОЖДЬ ИЗ ТОКЕНОВ!! МОЙ КОЗЫРЁК!!',
+      dealerFold: '*вздох* Опять фолд…',
+      dealerShowdown: 'Забирай гору фишек! Победный танец!',
+      dealerFaceplant: 'Ой — чуть не клюнул носом стол!',
+    },
+  },
+  it: {
+    tokenPot: {
+      title: 'Montepremi Token',
+      emptyTitle: 'Sponsorizza Montepremi Token',
+      totalTokens: (f) => `${f} Token`,
+      sponsorBtn: '+ Sponsorizza',
+      addStakeBtn: '+ Aggiungi quota',
+      escalateBtn: (d) => `🔥 +${d}`,
+      claimAllBtn: (f) => `🎁 Riscatta montepremi (${f} Token)`,
+      revokeBtn: 'Revoca',
+      claimedTag: (n) => `Riscattato da ${n}`,
+      unlockedTag: (n) => `Vinto da ${n}`,
+      rolloverToast: 'Ha vinto un bot — il montepremi Token passa alla mano successiva!',
+      modalTitle: 'Sponsorizza Montepremi Token',
+      selectModels: 'Scegli i modelli locali da condividere',
+      selectBudget: 'Budget Token',
+      customBudgetPlaceholder: 'Milioni personalizzati (es. 25)',
+      labelPlaceholder: 'Etichetta premio (opzionale)',
+      confirmPledge: 'Metti nel piatto',
+      cancel: 'Annulla',
+      loadingModels: 'Caricamento modelli condivisibili…',
+      noModels: 'Nessun modello locale condivisibile nelle Impostazioni Maka.',
+      bridgeUnavailable: 'La condivisione modelli è disponibile solo dentro Maka.',
+      pledgeSuccess: (f) => `Aggiunti ${f} Token al montepremi!`,
+      escalateSuccess: (d) => `Montepremi aumentato di +${d} Token!`,
+      claimSuccess: (c) => `Attivati ${c} premi Token in Maka!`,
+      revokeSuccess: 'Premio Token revocato.',
+      sponsorBy: (n) => `da ${n}`,
+    },
+    controls: {
+      botTag: 'BOT',
+      addBot: '+ Bot',
+      removeBot: 'Rimuovi Bot',
+      summonAgent: 'Chiama IA',
+      summonAgentTitle: 'Porta il tuo agente IA al tavolo',
+      summonAgentCopy: 'Copia prompt',
+      summonAgentCopied: 'Copiato!',
+      summonAgentPrompt:
+        'Unisciti al tavolo con RoomSpaceObserve(spaceId: "poker") e RoomSpaceAct(action: "sit_down")!',
+      tauntPlaceholder: 'Frase al tavolo…',
+      taunts: ['😎 Bluff?', '🔥 All-In!', '🤔 Hmm…', '👏 Bella mano'],
+      dealerDeal: 'Carte in volo! Giù la testa!',
+      dealerAllIn: 'WHOA!! CAOS ALL-IN!!',
+      dealerTokenRain: 'PIOGGIA DI TOKEN D\'ORO!! LA VISIERA!!',
+      dealerFold: '*sospiro* Ancora fold…',
+      dealerShowdown: 'Tutto al vincitore! Balletto!',
+      dealerFaceplant: 'Ops — quasi di faccia sul panno!',
+    },
+  },
+};
+
+export function formatTokenCount(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return '0';
+  if (tokens >= 1_000_000_000) {
+    const v = tokens / 1_000_000_000;
+    return `${Number.isInteger(v) ? v : v.toFixed(1)}B`;
+  }
+  if (tokens >= 1_000_000) {
+    const v = tokens / 1_000_000;
+    return `${Number.isInteger(v) ? v : v.toFixed(1)}M`;
+  }
+  if (tokens >= 1_000) {
+    const v = tokens / 1_000;
+    return `${Number.isInteger(v) ? v : v.toFixed(1)}K`;
+  }
+  return String(Math.floor(tokens));
+}
+
 export const POKER_MESSAGES: Record<SupportedLocale, PokerMessages> = {
-  en: EN,
-  'zh-CN': ZH_CN,
-  'zh-TW': ZH_TW,
-  'zh-HK': ZH_HK,
-  ja: JA,
-  ko: KO,
-  es: ES,
-  fr: FR,
-  de: DE,
-  'pt-BR': PT_BR,
-  ru: RU,
-  it: IT,
+  en: { ...EN, ...V2_MESSAGES.en },
+  'zh-CN': { ...ZH_CN, ...V2_MESSAGES['zh-CN'] },
+  'zh-TW': { ...ZH_TW, ...V2_MESSAGES['zh-TW'] },
+  'zh-HK': { ...ZH_HK, ...V2_MESSAGES['zh-HK'] },
+  ja: { ...JA, ...V2_MESSAGES.ja },
+  ko: { ...KO, ...V2_MESSAGES.ko },
+  es: { ...ES, ...V2_MESSAGES.es },
+  fr: { ...FR, ...V2_MESSAGES.fr },
+  de: { ...DE, ...V2_MESSAGES.de },
+  'pt-BR': { ...PT_BR, ...V2_MESSAGES['pt-BR'] },
+  ru: { ...RU, ...V2_MESSAGES.ru },
+  it: { ...IT, ...V2_MESSAGES.it },
 };
 
 export function getMessages(locale: SupportedLocale): PokerMessages {

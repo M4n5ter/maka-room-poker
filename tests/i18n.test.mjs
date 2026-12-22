@@ -50,6 +50,24 @@ test('provides complete translations across all 12 locales and manifest localiza
     assert.ok(msgs.fold && msgs.check && msgs.allIn && msgs.standUp);
     assert.ok(msgs.phases.preflop && msgs.phases.flop && msgs.phases.turn && msgs.phases.river && msgs.phases.showdown);
     assert.equal(Object.keys(msgs.handCategories).length, 10);
+
+    // Deep structural key parity against English (zero missing keys in v0.2 tokenPot/controls/base).
+    const assertKeysMatch = (refObj, targetObj, prefix) => {
+      for (const key of Object.keys(refObj)) {
+        assert.ok(
+          Object.hasOwn(targetObj, key) && targetObj[key] !== undefined && targetObj[key] !== '',
+          `Locale ${loc} missing key ${prefix}${key}`,
+        );
+        const rv = refObj[key];
+        const tv = targetObj[key];
+        assert.equal(typeof tv, typeof rv, `Locale ${loc} type mismatch for ${prefix}${key}`);
+        if (rv && typeof rv === 'object' && !Array.isArray(rv)) {
+          assertKeysMatch(rv, tv, `${prefix}${key}.`);
+        }
+      }
+    };
+    assertKeysMatch(POKER_MESSAGES.en, msgs, '');
+    assert.equal(msgs.controls.taunts.length, 4, `Locale ${loc} should have 4 quick taunts`);
   }
 
   // Verify zh-CN & en key poker terminology and error localization.
