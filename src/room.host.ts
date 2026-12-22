@@ -1,22 +1,32 @@
 import { decodeChipDragDatagram, encodeChipDragDatagram } from './engine/datagram.ts';
 import {
+  addBot,
   applyBettingAction,
+  claimPrize,
   createInitialTableState,
+  escalatePrize,
   findSeatIndex,
   getTurnToken,
   handleJoin,
   handleLeave,
+  pledgePrize,
   projectForSeat,
   rebuy,
+  removeBot,
+  revokePrize,
   sitDown,
   standUp,
   startHand,
+  stepBot,
+  tableTalk,
+  type BotStyle,
   type EngineMutationOutcome,
   type PokerSeatView,
   type PokerTableState,
   type RoomSeatRef,
   type SeatProjection,
   type TableConfig,
+  type TokenPrizeModelRef,
 } from './engine/table.ts';
 
 export interface SpaceEvent {
@@ -59,6 +69,8 @@ export interface SpaceActionHandler<State, Input = Record<string, unknown>> {
 
 export interface SpaceDefinition<State = unknown, Config = Record<string, unknown>, View = unknown> {
   id?: string;
+  uiRuntime?: 'nsh' | 'webview';
+  uiEntry?: string;
   initialState(config: Config): State;
   projectForSeat(state: State, seat: RoomSeatRef): SeatProjection;
   actions: Record<string, SpaceActionHandler<State, Record<string, unknown>>>;
@@ -428,7 +440,21 @@ export class SpaceHostRuntime<State = unknown, Config = Record<string, unknown>,
 
     const currentProjection = this.buildSnapshot(seat);
     const currentTurn = currentProjection.turn;
-    if (request.turn !== undefined && request.turn !== '' && request.turn !== currentTurn) {
+    // Out-of-band prize pool & table-talk actions reconcile idempotently by shareId and must never
+    // fail with stale_turn due to concurrent betting progression (prevents Model Share <-> table drift).
+    const TURN_FREE_ACTIONS = new Set([
+      'pledge_prize',
+      'escalate_prize',
+      'revoke_prize',
+      'claim_prize',
+      'table_talk',
+    ]);
+    if (
+      !TURN_FREE_ACTIONS.has(actionName) &&
+      request.turn !== undefined &&
+      request.turn !== '' &&
+      request.turn !== currentTurn
+    ) {
       return empty({
         type: 'action_result',
         requestId: request.requestId,
@@ -631,8 +657,14 @@ function readTurn(input: Record<string, unknown> | undefined): string | undefine
   return typeof input?.turn === 'string' ? input.turn : undefined;
 }
 
+function readSay(input: Record<string, unknown> | undefined): string | undefined {
+  return typeof input?.say === 'string' ? input.say : undefined;
+}
+
 export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, PokerSeatView> = {
   id: 'poker',
+  uiRuntime: 'webview',
+  uiEntry: 'web/index.html',
 
   initialState(config?: TableConfig): PokerTableState {
     return createInitialTableState(config);
@@ -715,11 +747,12 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
         type: 'object',
         properties: {
           turn: { type: 'string', description: 'Current turn token from the latest seat snapshot.' },
+          say: { type: 'string', description: 'Optional short table-talk bubble (max 48 chars).' },
         },
         additionalProperties: false,
       },
       handle(state, seat, input, ctx) {
-        return dispatchOutcome(applyBettingAction(state, seat, 'fold', { turn: readTurn(input) }), ctx);
+        return dispatchOutcome(applyBettingAction(state, seat, 'fold', { turn: readTurn(input), say: readSay(input) }), ctx);
       },
     },
 
@@ -729,11 +762,12 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
         type: 'object',
         properties: {
           turn: { type: 'string', description: 'Current turn token from the latest seat snapshot.' },
+          say: { type: 'string', description: 'Optional short table-talk bubble (max 48 chars).' },
         },
         additionalProperties: false,
       },
       handle(state, seat, input, ctx) {
-        return dispatchOutcome(applyBettingAction(state, seat, 'check', { turn: readTurn(input) }), ctx);
+        return dispatchOutcome(applyBettingAction(state, seat, 'check', { turn: readTurn(input), say: readSay(input) }), ctx);
       },
     },
 
@@ -743,11 +777,12 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
         type: 'object',
         properties: {
           turn: { type: 'string', description: 'Current turn token from the latest seat snapshot.' },
+          say: { type: 'string', description: 'Optional short table-talk bubble (max 48 chars).' },
         },
         additionalProperties: false,
       },
       handle(state, seat, input, ctx) {
-        return dispatchOutcome(applyBettingAction(state, seat, 'call', { turn: readTurn(input) }), ctx);
+        return dispatchOutcome(applyBettingAction(state, seat, 'call', { turn: readTurn(input), say: readSay(input) }), ctx);
       },
     },
 
@@ -764,6 +799,7 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
             description: 'Target total bet on the current street ("raise to").',
           },
           turn: { type: 'string', description: 'Current turn token from the latest seat snapshot.' },
+          say: { type: 'string', description: 'Optional short table-talk bubble (max 48 chars).' },
         },
         additionalProperties: false,
       },
@@ -772,6 +808,7 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
           applyBettingAction(state, seat, 'raise', {
             amount: input?.amount as number,
             turn: readTurn(input),
+            say: readSay(input),
           }),
           ctx,
         );
@@ -784,11 +821,169 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
         type: 'object',
         properties: {
           turn: { type: 'string', description: 'Current turn token from the latest seat snapshot.' },
+          say: { type: 'string', description: 'Optional short table-talk bubble (max 48 chars).' },
         },
         additionalProperties: false,
       },
       handle(state, seat, input, ctx) {
-        return dispatchOutcome(applyBettingAction(state, seat, 'all_in', { turn: readTurn(input) }), ctx);
+        return dispatchOutcome(applyBettingAction(state, seat, 'all_in', { turn: readTurn(input), say: readSay(input) }), ctx);
+      },
+    },
+
+    table_talk: {
+      description: 'Show a short speech bubble above your seated clay character (does not advance turn).',
+      schema: {
+        type: 'object',
+        required: ['text'],
+        properties: {
+          text: { type: 'string', description: 'Short table talk or bluff taunt (max 48 chars).' },
+        },
+        additionalProperties: false,
+      },
+      handle(state, seat, input, ctx) {
+        return dispatchOutcome(tableTalk(state, seat, String(input?.text ?? '')), ctx);
+      },
+    },
+
+    add_bot: {
+      description: 'Seat a built-in strategy AI clay bot at an open seat.',
+      schema: {
+        type: 'object',
+        properties: {
+          seatIdx: { type: 'integer', minimum: 0, maximum: 7 },
+          name: { type: 'string' },
+          style: { type: 'string', enum: ['maniac', 'tight_shark', 'calling_station', 'tricky_pro'] },
+        },
+        additionalProperties: false,
+      },
+      handle(state, seat, input, ctx) {
+        return dispatchOutcome(
+          addBot(state, seat, {
+            seatIdx: typeof input?.seatIdx === 'number' ? input.seatIdx : undefined,
+            name: typeof input?.name === 'string' ? input.name : undefined,
+            style: typeof input?.style === 'string' ? (input.style as BotStyle) : undefined,
+          }),
+          ctx,
+        );
+      },
+    },
+
+    remove_bot: {
+      description: 'Remove a built-in strategy bot from its seat between hands.',
+      schema: {
+        type: 'object',
+        required: ['seatIdx'],
+        properties: {
+          seatIdx: { type: 'integer', minimum: 0, maximum: 7 },
+        },
+        additionalProperties: false,
+      },
+      handle(state, seat, input, ctx) {
+        return dispatchOutcome(removeBot(state, seat, input?.seatIdx as number), ctx);
+      },
+    },
+
+    step_bot: {
+      description: 'Advance the currently acting built-in strategy bot by one decision.',
+      schema: {
+        type: 'object',
+        properties: {
+          turn: { type: 'string' },
+        },
+        additionalProperties: false,
+      },
+      handle(state, _seat, input, ctx) {
+        return dispatchOutcome(stepBot(state, readTurn(input)), ctx);
+      },
+    },
+
+    pledge_prize: {
+      description:
+        'Pledge a Maka Model Share invite into the live Token Prize Pool. inviteToken stays strictly hidden until hand settlement and is only revealed to the winning seat.',
+      schema: {
+        type: 'object',
+        required: ['shareId', 'models', 'tokenLimit', 'inviteToken'],
+        properties: {
+          shareId: { type: 'string' },
+          label: { type: 'string' },
+          models: { type: 'array' },
+          tokenLimit: { type: 'integer', minimum: 1 },
+          inviteToken: { type: 'string' },
+        },
+        additionalProperties: false,
+      },
+      handle(state, seat, input, ctx) {
+        return dispatchOutcome(
+          pledgePrize(state, seat, {
+            shareId: String(input?.shareId ?? ''),
+            label: typeof input?.label === 'string' ? input.label : undefined,
+            models: Array.isArray(input?.models) ? (input.models as TokenPrizeModelRef[]) : [],
+            tokenLimit: input?.tokenLimit as number,
+            inviteToken: String(input?.inviteToken ?? ''),
+          }),
+          ctx,
+        );
+      },
+    },
+
+    escalate_prize: {
+      description: 'Increase the Token budget of your already-pledged prize mid-hand (triggers golden token rain!).',
+      schema: {
+        type: 'object',
+        required: ['shareId', 'newTokenLimit'],
+        properties: {
+          shareId: { type: 'string' },
+          newTokenLimit: { type: 'integer', minimum: 1 },
+        },
+        additionalProperties: false,
+      },
+      handle(state, seat, input, ctx) {
+        return dispatchOutcome(
+          escalatePrize(state, seat, {
+            shareId: String(input?.shareId ?? ''),
+            newTokenLimit: input?.newTokenLimit as number,
+          }),
+          ctx,
+        );
+      },
+    },
+
+    claim_prize: {
+      description: 'Mark a won Token prize as claimed after redeeming its inviteToken via SpaceBridge.modelShare.acceptInvite.',
+      schema: {
+        type: 'object',
+        required: ['shareId'],
+        properties: {
+          shareId: { type: 'string' },
+        },
+        additionalProperties: false,
+      },
+      handle(state, seat, input, ctx) {
+        return dispatchOutcome(claimPrize(state, seat, { shareId: String(input?.shareId ?? '') }), ctx);
+      },
+    },
+
+    revoke_prize: {
+      description:
+        'Revoke your un-awarded pledged Token prize (supports two-phase begin/commit/abort so concurrent hands cannot unlock an in-flight revoke).',
+      schema: {
+        type: 'object',
+        required: ['shareId'],
+        properties: {
+          shareId: { type: 'string' },
+          phase: { type: 'string', enum: ['begin', 'commit', 'abort'] },
+        },
+        additionalProperties: false,
+      },
+      handle(state, seat, input, ctx) {
+        const phase =
+          input?.phase === 'begin' || input?.phase === 'commit' || input?.phase === 'abort'
+            ? input.phase
+            : undefined;
+        return dispatchOutcome(
+          revokePrize(state, seat, { shareId: String(input?.shareId ?? ''), ...(phase ? { phase } : {}) }),
+          ctx,
+        );
       },
     },
   },
@@ -833,7 +1028,15 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
   },
 
   agent: {
-    wakeupOn: ['turn_changed', 'hand_started', 'street_dealt', 'showdown'],
+    wakeupOn: [
+      'turn_changed',
+      'hand_started',
+      'street_dealt',
+      'showdown',
+      'prize_pledged',
+      'prize_escalated',
+      'prize_unlocked',
+    ],
   },
 };
 

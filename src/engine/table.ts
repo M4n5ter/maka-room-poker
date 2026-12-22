@@ -1,8 +1,78 @@
+import { decideBotAction, pickNextBotIdentity } from './bot.ts';
 import { createSeededRng, createShuffledDeck, type CardCode, type RngFn } from './cards.ts';
 import { evaluateBestHand, type HandEvaluation } from './evaluator.ts';
 import { buildSidePots, settlePots, type PotContribution, type PotPayoutEntry, type SidePot } from './pots.ts';
 
 export type SeatKind = 'human' | 'agent';
+export type BotStyle = 'maniac' | 'tight_shark' | 'calling_station' | 'tricky_pro';
+
+export interface TokenPrizeModelRef {
+  connectionId?: string;
+  modelId: string;
+  label: string;
+}
+
+export type TokenPrizeStatus = 'pledged' | 'revoking' | 'unlocked' | 'claimed' | 'revoked';
+export type RevokePrizePhase = 'begin' | 'commit' | 'abort';
+
+export interface TokenPrizeRecord {
+  prizeId: string;
+  shareId: string;
+  sponsorActorId: string;
+  sponsorSeatId: string;
+  sponsorName: string;
+  label: string;
+  models: TokenPrizeModelRef[];
+  tokenLimit: number;
+  // SECRET: stripped by projectForSeat for everyone except the assigned winner after hand settlement.
+  inviteToken: string;
+  status: TokenPrizeStatus;
+  handNumber: number | null;
+  winnerSeatIndices: number[];
+  winnerNames: string[];
+  assignedWinnerActorId: string | null;
+  assignedWinnerName: string | null;
+  claimedByActorId: string | null;
+  claimedByName: string | null;
+  createdAtSeq: number;
+  updatedAtSeq: number;
+}
+
+export interface PublicTokenPrizeView {
+  prizeId: string;
+  shareId: string;
+  sponsorActorId: string;
+  sponsorName: string;
+  label: string;
+  models: TokenPrizeModelRef[];
+  tokenLimit: number;
+  status: TokenPrizeStatus;
+  isMySponsor: boolean;
+  canEscalate: boolean;
+  canRevoke: boolean;
+  canClaim: boolean;
+  winnerSeatIndices: number[];
+  winnerNames: string[];
+  assignedWinnerActorId: string | null;
+  assignedWinnerName: string | null;
+  claimedByName: string | null;
+  inviteToken?: string;
+}
+
+export interface TokenPrizePoolView {
+  totalPledgedTokens: number;
+  totalClaimableTokens: number;
+  pendingClaimCount: number;
+  pendingClaimTokens: number;
+  pledgedCount: number;
+  prizes: PublicTokenPrizeView[];
+  claimablePrizes: PublicTokenPrizeView[];
+}
+
+export interface SpeechBubbleState {
+  text: string;
+  atSeq: number;
+}
 
 export interface RoomSeatRef {
   seatId: string;
@@ -41,6 +111,9 @@ export interface SeatState {
   hasActedThisStreet: boolean;
   actedSinceFullRaise: boolean;
   lastAction: string | null;
+  isBot: boolean;
+  botStyle: BotStyle | null;
+  speechBubble: SpeechBubbleState | null;
 }
 
 export interface ShowdownSeatSummary {
@@ -100,7 +173,9 @@ export interface PokerTableState {
   lastFullRaiseSize: number;
   lastResult: HandResultSummary | null;
   actionLog: ActionLogEntry[];
+  prizes: TokenPrizeRecord[];
   rngCounter: number;
+  botCounter: number;
 }
 
 export interface LegalActionDescriptor {
@@ -133,6 +208,9 @@ export interface PublicSeatView {
   isActing: boolean;
   lastAction: string | null;
   showdownHand: HandEvaluation | null;
+  isBot: boolean;
+  botStyle: BotStyle | null;
+  speechBubble: SpeechBubbleState | null;
 }
 
 export interface PokerSeatView {
@@ -157,6 +235,7 @@ export interface PokerSeatView {
   seats: Array<PublicSeatView | null>;
   lastResult: HandResultSummary | null;
   recentLog: ActionLogEntry[];
+  prizePool: TokenPrizePoolView;
 }
 
 export interface SeatProjection {
@@ -209,7 +288,9 @@ export function createInitialTableState(config: TableConfig = {}): PokerTableSta
     lastFullRaiseSize: bigBlind,
     lastResult: null,
     actionLog: [],
+    prizes: [],
     rngCounter: 0,
+    botCounter: 0,
   };
 }
 
@@ -327,16 +408,20 @@ export function handleJoin(state: PokerTableState, seat: RoomSeatRef): EngineMut
   const idx = findSeatIndex(state, seat);
   if (idx >= 0) {
     const existing = state.seats[idx]!;
+    const wasDisconnected = !existing.connected;
     existing.connected = true;
     existing.seatId = seat.seatId;
     existing.memberId = seat.memberId;
     existing.displayName = seat.displayName || existing.displayName;
     existing.kind = seat.kind;
-    state.actionSeq++;
-    return {
-      ok: true,
-      events: [{ kind: 'seat_reconnected', payload: { seatIdx: idx, displayName: existing.displayName } }],
-    };
+    // Never increment actionSeq on join/reconnect: keeps Observe -> Act turn tokens valid.
+    if (wasDisconnected) {
+      return {
+        ok: true,
+        events: [{ kind: 'seat_reconnected', payload: { seatIdx: idx, displayName: existing.displayName } }],
+      };
+    }
+    return { ok: true, events: [] };
   }
   return { ok: true, events: [] };
 }
@@ -348,8 +433,10 @@ export function handleLeave(state: PokerTableState, seat: RoomSeatRef): EngineMu
     return { ok: true, events: [] };
   }
   const existing = state.seats[idx]!;
+  if (!existing.connected) {
+    return { ok: true, events: [] };
+  }
   existing.connected = false;
-  state.actionSeq++;
   return {
     ok: true,
     events: [{ kind: 'seat_disconnected', payload: { seatIdx: idx, displayName: existing.displayName } }],
@@ -376,12 +463,24 @@ export function sitDown(
     if (!Number.isInteger(requestedSeatIdx) || requestedSeatIdx < 0 || requestedSeatIdx >= state.config.maxSeats) {
       return { ok: false, error: `Invalid seat index: ${requestedSeatIdx}`, events: [] };
     }
-    if (state.seats[requestedSeatIdx] !== null) {
-      return { ok: false, error: `Seat ${requestedSeatIdx} is occupied`, events: [] };
+    const occupant = state.seats[requestedSeatIdx];
+    if (occupant !== null) {
+      if (occupant.isBot && !isHandActive(state.phase)) {
+        state.seats[requestedSeatIdx] = null;
+      } else {
+        return { ok: false, error: `Seat ${requestedSeatIdx} is occupied`, events: [] };
+      }
     }
     targetIdx = requestedSeatIdx;
   } else {
     targetIdx = state.seats.findIndex((s) => s === null);
+    if (targetIdx < 0 && !isHandActive(state.phase)) {
+      const idleBotIdx = state.seats.findIndex((s) => s !== null && s.isBot);
+      if (idleBotIdx >= 0) {
+        state.seats[idleBotIdx] = null;
+        targetIdx = idleBotIdx;
+      }
+    }
     if (targetIdx < 0) {
       return { ok: false, error: 'Table is full', events: [] };
     }
@@ -413,6 +512,9 @@ export function sitDown(
     hasActedThisStreet: false,
     actedSinceFullRaise: false,
     lastAction: null,
+    isBot: false,
+    botStyle: null,
+    speechBubble: null,
   };
 
   state.actionSeq++;
@@ -508,20 +610,577 @@ export function standUp(state: PokerTableState, seat: RoomSeatRef): EngineMutati
   return { ok: true, events };
 }
 
+export function addBot(
+  state: PokerTableState,
+  _seat: RoomSeatRef,
+  options: { seatIdx?: number; name?: string; style?: BotStyle } = {},
+): EngineMutationOutcome {
+  let targetIdx = -1;
+  if (options.seatIdx !== undefined) {
+    if (!Number.isInteger(options.seatIdx) || options.seatIdx < 0 || options.seatIdx >= state.config.maxSeats) {
+      return { ok: false, error: `Invalid seat index: ${options.seatIdx}`, events: [] };
+    }
+    if (state.seats[options.seatIdx] !== null) {
+      return { ok: false, error: `Seat ${options.seatIdx} is occupied`, events: [] };
+    }
+    targetIdx = options.seatIdx;
+  } else {
+    targetIdx = state.seats.findIndex((s) => s === null);
+    if (targetIdx < 0) {
+      return { ok: false, error: 'Table is full', events: [] };
+    }
+  }
+
+  state.botCounter++;
+  const botId = `bot-${state.botCounter}`;
+  const { name, style } = pickNextBotIdentity(state, options.name, options.style);
+  const stack = state.config.startingStack;
+
+  state.seats[targetIdx] = {
+    seatIdx: targetIdx,
+    seatId: `space:${botId}`,
+    actorId: `actor:${botId}`,
+    memberId: `member:${botId}`,
+    displayName: name,
+    kind: 'agent',
+    stack,
+    holeCards: [],
+    inHand: false,
+    folded: false,
+    allIn: false,
+    connected: true,
+    streetBet: 0,
+    totalContributed: 0,
+    hasActedThisStreet: false,
+    actedSinceFullRaise: false,
+    lastAction: null,
+    isBot: true,
+    botStyle: style,
+    speechBubble: { text: 'Ready to flop! 🤖', atSeq: state.actionSeq },
+  };
+
+  if (!isHandActive(state.phase)) {
+    state.actionSeq++;
+  }
+  pushLog(state, targetIdx, name, 'add_bot', stack, style);
+  return {
+    ok: true,
+    events: [
+      {
+        kind: 'seat_joined',
+        payload: { seatIdx: targetIdx, displayName: name, kind: 'agent', isBot: true, botStyle: style, stack },
+      },
+    ],
+  };
+}
+
+export function removeBot(
+  state: PokerTableState,
+  _seat: RoomSeatRef,
+  seatIdx: number,
+): EngineMutationOutcome {
+  if (isHandActive(state.phase)) {
+    return { ok: false, error: 'Cannot remove a bot while a hand is in progress', events: [] };
+  }
+  if (!Number.isInteger(seatIdx) || seatIdx < 0 || seatIdx >= state.config.maxSeats) {
+    return { ok: false, error: `Invalid seat index: ${seatIdx}`, events: [] };
+  }
+  const occupant = state.seats[seatIdx];
+  if (!occupant || !occupant.isBot) {
+    return { ok: false, error: `Seat ${seatIdx} does not hold a built-in bot`, events: [] };
+  }
+  state.seats[seatIdx] = null;
+  state.actionSeq++;
+  pushLog(state, seatIdx, occupant.displayName, 'remove_bot', occupant.stack);
+  return {
+    ok: true,
+    events: [{ kind: 'seat_left', payload: { seatIdx, displayName: occupant.displayName, isBot: true } }],
+  };
+}
+
+export function stepBot(state: PokerTableState, turn?: string): EngineMutationOutcome {
+  if (!isHandActive(state.phase)) {
+    return { ok: false, error: 'No hand is currently in progress', events: [] };
+  }
+  const expectedTurn = getTurnToken(state);
+  if (turn !== undefined && turn !== expectedTurn) {
+    return { ok: false, error: `stale_turn: expected ${expectedTurn}, got ${turn}`, events: [] };
+  }
+  if (state.actingSeatIdx === null) {
+    return { ok: false, error: 'No player is currently acting', events: [] };
+  }
+  const bot = state.seats[state.actingSeatIdx];
+  if (!bot || !bot.isBot) {
+    return { ok: false, error: 'Acting seat is not a built-in bot', events: [] };
+  }
+  const toCall = Math.max(0, state.currentBet - bot.streetBet);
+  const bounds = getRaiseBounds(state, bot);
+  const potTotal = getPotTotal(state);
+  const rng = createRngForState(state);
+  const decision = decideBotAction(state, bot, bounds, toCall, potTotal, rng());
+  const botRef: RoomSeatRef = {
+    seatId: bot.seatId,
+    actorId: bot.actorId,
+    memberId: bot.memberId,
+    displayName: bot.displayName,
+    kind: 'agent',
+  };
+  return applyBettingAction(state, botRef, decision.action, {
+    turn: expectedTurn,
+    amount: decision.amount,
+    say: decision.say,
+  });
+}
+
+function createRngForState(state: PokerTableState): RngFn {
+  if (state.config.seed !== null) {
+    const stepSeed = (state.config.seed + state.handNumber * 1009 + ++state.rngCounter * 7919) >>> 0;
+    return createSeededRng(stepSeed);
+  }
+  return Math.random;
+}
+
+export function tableTalk(
+  state: PokerTableState,
+  seat: RoomSeatRef,
+  rawText: string,
+): EngineMutationOutcome {
+  const idx = findSeatIndex(state, seat);
+  if (idx < 0) {
+    return { ok: false, error: 'You are not seated at the table', events: [] };
+  }
+  const cleaned = rawText.replace(/\s+/g, ' ').trim().slice(0, 48);
+  if (!cleaned) {
+    return { ok: false, error: 'Message cannot be empty', events: [] };
+  }
+  const player = state.seats[idx]!;
+  player.speechBubble = { text: cleaned, atSeq: state.actionSeq };
+  return {
+    ok: true,
+    events: [{ kind: 'table_talk', payload: { seatIdx: idx, displayName: player.displayName, text: cleaned } }],
+  };
+}
+
+export function pledgePrize(
+  state: PokerTableState,
+  seat: RoomSeatRef,
+  input: {
+    shareId: string;
+    label?: string;
+    models: TokenPrizeModelRef[];
+    tokenLimit: number;
+    inviteToken: string;
+  },
+): EngineMutationOutcome {
+  recordRoomSeat(state, seat.seatId);
+  const shareId = typeof input.shareId === 'string' ? input.shareId.trim() : '';
+  const inviteToken = typeof input.inviteToken === 'string' ? input.inviteToken.trim() : '';
+  if (!shareId) {
+    return { ok: false, error: 'shareId is required', events: [] };
+  }
+  if (!inviteToken) {
+    return { ok: false, error: 'inviteToken is required', events: [] };
+  }
+  if (!Number.isSafeInteger(input.tokenLimit) || input.tokenLimit <= 0) {
+    return { ok: false, error: 'tokenLimit must be a positive integer', events: [] };
+  }
+  if (!Array.isArray(input.models) || input.models.length === 0) {
+    return { ok: false, error: 'At least one model must be specified', events: [] };
+  }
+  const sponsorActorIdCheck = seat.actorId || seat.seatId;
+  const existing = state.prizes.find((p) => p.shareId === shareId && p.status !== 'revoked');
+  if (existing) {
+    // Idempotent retry convergence for the same sponsor & shareId.
+    if (existing.status === 'pledged' && existing.sponsorActorId === sponsorActorIdCheck) {
+      if (input.tokenLimit > existing.tokenLimit) {
+        existing.tokenLimit = input.tokenLimit;
+        existing.updatedAtSeq = state.actionSeq;
+      }
+      return { ok: true, events: [] };
+    }
+    return { ok: false, error: `Prize for shareId "${shareId}" is already pledged`, events: [] };
+  }
+
+  const sanitizedModels: TokenPrizeModelRef[] = input.models
+    .filter((m) => m && typeof m.modelId === 'string' && m.modelId.trim().length > 0)
+    .map((m) => ({
+      ...(typeof m.connectionId === 'string' && m.connectionId ? { connectionId: m.connectionId } : {}),
+      modelId: m.modelId.trim(),
+      label: typeof m.label === 'string' && m.label.trim() ? m.label.trim().slice(0, 48) : m.modelId.trim(),
+    }));
+  if (sanitizedModels.length === 0) {
+    return { ok: false, error: 'At least one valid model is required', events: [] };
+  }
+
+  const sponsorActorId = seat.actorId || seat.seatId;
+  const sponsorName = seat.displayName || 'Sponsor';
+  const label =
+    typeof input.label === 'string' && input.label.trim()
+      ? input.label.trim().slice(0, 64)
+      : sanitizedModels.map((m) => m.label).join(' + ').slice(0, 64);
+
+  const record: TokenPrizeRecord = {
+    prizeId: shareId,
+    shareId,
+    sponsorActorId,
+    sponsorSeatId: seat.seatId,
+    sponsorName,
+    label,
+    models: sanitizedModels,
+    tokenLimit: input.tokenLimit,
+    inviteToken,
+    status: 'pledged',
+    handNumber: null,
+    winnerSeatIndices: [],
+    winnerNames: [],
+    assignedWinnerActorId: null,
+    assignedWinnerName: null,
+    claimedByActorId: null,
+    claimedByName: null,
+    createdAtSeq: state.actionSeq,
+    updatedAtSeq: state.actionSeq,
+  };
+  state.prizes.push(record);
+  const totalPledgedTokens = state.prizes
+    .filter((p) => p.status === 'pledged')
+    .reduce((sum, p) => sum + p.tokenLimit, 0);
+
+  pushLog(state, findSeatIndex(state, seat) >= 0 ? findSeatIndex(state, seat) : null, sponsorName, 'pledge_prize', input.tokenLimit, label);
+  return {
+    ok: true,
+    events: [
+      {
+        kind: 'prize_pledged',
+        payload: {
+          prizeId: record.prizeId,
+          shareId: record.shareId,
+          sponsorName,
+          label,
+          tokenLimit: record.tokenLimit,
+          totalPledgedTokens,
+        },
+      },
+    ],
+  };
+}
+
+export function escalatePrize(
+  state: PokerTableState,
+  seat: RoomSeatRef,
+  input: { shareId: string; newTokenLimit: number },
+): EngineMutationOutcome {
+  const shareId = typeof input.shareId === 'string' ? input.shareId.trim() : '';
+  const prize = state.prizes.find((p) => p.shareId === shareId);
+  if (!prize) {
+    return { ok: false, error: `Prize "${shareId}" not found`, events: [] };
+  }
+  if (prize.status !== 'pledged' && prize.status !== 'unlocked') {
+    return { ok: false, error: 'Only pledged or unlocked prizes can update their token limit', events: [] };
+  }
+  const actorId = seat.actorId || seat.seatId;
+  if (prize.sponsorActorId !== actorId) {
+    return { ok: false, error: 'Only the original sponsor can escalate this prize', events: [] };
+  }
+  if (!Number.isSafeInteger(input.newTokenLimit) || input.newTokenLimit < prize.tokenLimit) {
+    return {
+      ok: false,
+      error: `newTokenLimit must be strictly greater than current limit (${prize.tokenLimit})`,
+      events: [],
+    };
+  }
+  if (input.newTokenLimit === prize.tokenLimit) {
+    // Already converged to requested limit (idempotent retry).
+    return { ok: true, events: [] };
+  }
+
+  const oldTokenLimit = prize.tokenLimit;
+  const delta = input.newTokenLimit - oldTokenLimit;
+  prize.tokenLimit = input.newTokenLimit;
+  prize.updatedAtSeq = state.actionSeq;
+
+  const totalPledgedTokens = state.prizes
+    .filter((p) => p.status === 'pledged')
+    .reduce((sum, p) => sum + p.tokenLimit, 0);
+
+  pushLog(
+    state,
+    findSeatIndex(state, seat) >= 0 ? findSeatIndex(state, seat) : null,
+    prize.sponsorName,
+    'escalate_prize',
+    delta,
+    prize.label,
+  );
+  return {
+    ok: true,
+    events: [
+      {
+        kind: 'prize_escalated',
+        payload: {
+          prizeId: prize.prizeId,
+          shareId: prize.shareId,
+          sponsorName: prize.sponsorName,
+          label: prize.label,
+          oldTokenLimit,
+          newTokenLimit: prize.tokenLimit,
+          delta,
+          totalPledgedTokens,
+        },
+      },
+    ],
+  };
+}
+
+export function claimPrize(
+  state: PokerTableState,
+  seat: RoomSeatRef,
+  input: { shareId: string },
+): EngineMutationOutcome {
+  const shareId = typeof input.shareId === 'string' ? input.shareId.trim() : '';
+  const prize = state.prizes.find((p) => p.shareId === shareId);
+  if (!prize) {
+    return { ok: false, error: `Prize "${shareId}" not found`, events: [] };
+  }
+  const actorId = seat.actorId || seat.seatId;
+  if (prize.status === 'claimed' && prize.claimedByActorId === actorId) {
+    // Idempotent retry convergence when winner already claimed this shareId.
+    return { ok: true, events: [] };
+  }
+  if (prize.status !== 'unlocked') {
+    return { ok: false, error: 'Prize is not unlocked for claiming', events: [] };
+  }
+  if (prize.assignedWinnerActorId !== actorId) {
+    return { ok: false, error: 'Only the winning seat assigned to this prize can claim it', events: [] };
+  }
+
+  prize.status = 'claimed';
+  prize.inviteToken = '';
+  prize.claimedByActorId = actorId;
+  prize.claimedByName = seat.displayName || 'Winner';
+  prize.updatedAtSeq = state.actionSeq;
+
+  pushLog(
+    state,
+    findSeatIndex(state, seat) >= 0 ? findSeatIndex(state, seat) : null,
+    prize.claimedByName,
+    'claim_prize',
+    prize.tokenLimit,
+    prize.label,
+  );
+  return {
+    ok: true,
+    events: [
+      {
+        kind: 'prize_claimed',
+        payload: {
+          prizeId: prize.prizeId,
+          shareId: prize.shareId,
+          claimedByName: prize.claimedByName,
+          label: prize.label,
+          tokenLimit: prize.tokenLimit,
+        },
+      },
+    ],
+  };
+}
+
+export function revokePrize(
+  state: PokerTableState,
+  seat: RoomSeatRef,
+  input: { shareId: string; phase?: RevokePrizePhase },
+): EngineMutationOutcome {
+  const shareId = typeof input.shareId === 'string' ? input.shareId.trim() : '';
+  const phase = input.phase;
+  const prize = state.prizes.find((p) => p.shareId === shareId);
+  if (!prize) {
+    return { ok: false, error: `Prize "${shareId}" not found`, events: [] };
+  }
+  const actorId = seat.actorId || seat.seatId;
+  if (prize.sponsorActorId !== actorId) {
+    return { ok: false, error: 'Only the original sponsor can revoke this prize', events: [] };
+  }
+
+  // Two-phase revoke:
+  // 1) phase='begin' (lobby/showdown only): reserves prize as 'revoking' so a concurrent start_hand+fold
+  //    cannot unlock it while modelShare.revokeShare RPC is in flight.
+  // 2) phase='abort' (any phase): rolls a 'revoking' prize back to 'pledged' if revokeShare RPC failed.
+  // 3) phase='commit' (any phase for 'revoking', or lobby/showdown single-shot when phase omitted):
+  //    finalizes status='revoked' and wipes inviteToken.
+  if (phase === 'begin') {
+    if (prize.status === 'revoking') {
+      return { ok: true, events: [] };
+    }
+    if (isHandActive(state.phase)) {
+      return { ok: false, error: 'Cannot revoke a pledged prize while a hand is in progress', events: [] };
+    }
+    if (prize.status !== 'pledged') {
+      return { ok: false, error: 'Only un-awarded pledged prizes can be revoked', events: [] };
+    }
+    prize.status = 'revoking';
+    prize.updatedAtSeq = state.actionSeq;
+    return { ok: true, events: [] };
+  }
+
+  if (phase === 'abort') {
+    if (prize.status === 'pledged') {
+      return { ok: true, events: [] };
+    }
+    if (prize.status !== 'revoking') {
+      return { ok: false, error: 'Only a revoking prize can be aborted', events: [] };
+    }
+    prize.status = 'pledged';
+    prize.updatedAtSeq = state.actionSeq;
+    return { ok: true, events: [] };
+  }
+
+  if (prize.status === 'revoked') {
+    return { ok: true, events: [] };
+  }
+  if (phase === 'commit') {
+    if (prize.status !== 'revoking') {
+      return { ok: false, error: 'Only a reserved revoking prize can be committed', events: [] };
+    }
+  } else {
+    // Single-shot revoke_prize without phase: strictly requires no active hand unless already reserved.
+    if (prize.status === 'pledged') {
+      if (isHandActive(state.phase)) {
+        return { ok: false, error: 'Cannot revoke a pledged prize while a hand is in progress', events: [] };
+      }
+    } else if (prize.status !== 'revoking') {
+      return { ok: false, error: 'Only un-awarded pledged prizes can be revoked', events: [] };
+    }
+  }
+
+  prize.status = 'revoked';
+  prize.inviteToken = '';
+  prize.updatedAtSeq = state.actionSeq;
+
+  pushLog(
+    state,
+    findSeatIndex(state, seat) >= 0 ? findSeatIndex(state, seat) : null,
+    prize.sponsorName,
+    'revoke_prize',
+    prize.tokenLimit,
+    prize.label,
+  );
+  return {
+    ok: true,
+    events: [
+      {
+        kind: 'prize_revoked',
+        payload: {
+          prizeId: prize.prizeId,
+          shareId: prize.shareId,
+          sponsorName: prize.sponsorName,
+          label: prize.label,
+          tokenLimit: prize.tokenLimit,
+        },
+      },
+    ],
+  };
+}
+
+function unlockPledgedPrizes(
+  state: PokerTableState,
+  winnerSeatIndices: number[],
+  events: Array<{ kind: string; payload: Record<string, unknown> }>,
+): void {
+  const pledged = state.prizes.filter((p) => p.status === 'pledged');
+  if (pledged.length === 0) return;
+
+  // Order winning seats clockwise from left of the dealer button (consistent with odd-chip allocation).
+  const maxSeats = state.config.maxSeats;
+  const uniqueWinnerIdx = Array.from(new Set(winnerSeatIndices)).sort((a, b) => {
+    const da = (a - state.dealerSeatIdx - 1 + maxSeats * 2) % maxSeats;
+    const db = (b - state.dealerSeatIdx - 1 + maxSeats * 2) % maxSeats;
+    return da - db;
+  });
+
+  const realWinnerSeats = uniqueWinnerIdx
+    .map((idx) => state.seats[idx])
+    .filter((s): s is SeatState => s !== null && !s.isBot);
+
+  const unlockedPrizes: TokenPrizeRecord[] = [];
+  const rolledOverPrizes: TokenPrizeRecord[] = [];
+  const assignedWinnersMap = new Map<number, SeatState>();
+  let rrCursor = 0;
+
+  for (const prize of pledged) {
+    // Maka model_share.rs rejects redeeming a share issued by the same Host, so exclude only the
+    // original sponsorActorId (and built-in bots already excluded above). Humans and AI Agents share equally.
+    const eligible = realWinnerSeats.filter((w) => (w.actorId || w.seatId) !== prize.sponsorActorId);
+
+    if (eligible.length === 0) {
+      // Only the original sponsor (or built-in bots) won: keep status='pledged' so it rolls over cleanly
+      // into the next hand (and the sponsor can still revoke it between hands).
+      rolledOverPrizes.push(prize);
+      continue;
+    }
+
+    const recipient = eligible[rrCursor % eligible.length]!;
+    rrCursor++;
+    prize.status = 'unlocked';
+    prize.handNumber = state.handNumber;
+    prize.winnerSeatIndices = eligible.map((s) => s.seatIdx);
+    prize.winnerNames = eligible.map((s) => s.displayName);
+    prize.assignedWinnerActorId = recipient.actorId || recipient.seatId;
+    prize.assignedWinnerName = recipient.displayName;
+    prize.updatedAtSeq = state.actionSeq;
+    unlockedPrizes.push(prize);
+    assignedWinnersMap.set(recipient.seatIdx, recipient);
+  }
+
+  if (unlockedPrizes.length > 0) {
+    const totalTokens = unlockedPrizes.reduce((sum, p) => sum + p.tokenLimit, 0);
+    const winners = Array.from(assignedWinnersMap.values());
+    events.push({
+      kind: 'prize_unlocked',
+      payload: {
+        handNumber: state.handNumber,
+        prizeCount: unlockedPrizes.length,
+        totalTokens,
+        winners: winners.map((w) => ({ seatIdx: w.seatIdx, displayName: w.displayName, actorId: w.actorId })),
+      },
+    });
+  }
+
+  if (rolledOverPrizes.length > 0) {
+    const totalTokens = rolledOverPrizes.reduce((sum, p) => sum + p.tokenLimit, 0);
+    const reason = realWinnerSeats.length === 0 ? 'bot_won' : 'sponsor_won';
+    events.push({
+      kind: 'prize_rollover',
+      payload: {
+        handNumber: state.handNumber,
+        prizeCount: rolledOverPrizes.length,
+        totalTokens,
+        reason,
+      },
+    });
+  }
+}
+
 export function startHand(state: PokerTableState, seat: RoomSeatRef): EngineMutationOutcome {
   if (isHandActive(state.phase)) {
     return { ok: false, error: 'A hand is already in progress', events: [] };
   }
 
-  const requesterIdx = findSeatIndex(state, seat);
-  if (requesterIdx < 0) {
-    return { ok: false, error: 'Only seated players can start a hand', events: [] };
+  recordRoomSeat(state, seat.seatId);
+  // Auto-rebuy busted built-in bots so bot tables stay lively.
+  for (const s of state.seats) {
+    if (s && s.isBot && s.stack === 0) {
+      s.stack = state.config.startingStack;
+      s.allIn = false;
+    }
   }
 
-  const fundedSeats = state.seats.filter((s): s is SeatState => Boolean(s && s.stack > 0));
+  const fundedSeats = state.seats.filter((s): s is SeatState => Boolean(s && s.connected && s.stack > 0));
   if (fundedSeats.length < 2) {
-    return { ok: false, error: 'At least 2 seated players with chips are required', events: [] };
+    return { ok: false, error: 'At least 2 connected seated players with chips are required', events: [] };
   }
+
+  // Prune old claimed/revoked prizes from prior hands; keep pledged, revoking, & unclaimed unlocked prizes intact.
+  state.prizes = state.prizes.filter(
+    (p) => p.status === 'pledged' || p.status === 'revoking' || p.status === 'unlocked',
+  );
 
   state.handNumber++;
   state.phase = 'preflop';
@@ -538,7 +1197,8 @@ export function startHand(state: PokerTableState, seat: RoomSeatRef): EngineMuta
     s.hasActedThisStreet = false;
     s.actedSinceFullRaise = false;
     s.lastAction = null;
-    if (s.stack > 0) {
+    s.speechBubble = null;
+    if (s.connected && s.stack > 0) {
       s.inHand = true;
       s.folded = false;
       s.allIn = false;
@@ -692,6 +1352,7 @@ function finishByFold(
       winners: [{ seatIdx: winner.seatIdx, displayName: winner.displayName, wonAmount: potTotal }],
     },
   });
+  unlockPledgedPrizes(state, [winner.seatIdx], events);
 }
 
 function resolveShowdown(
@@ -778,6 +1439,11 @@ function resolveShowdown(
       })),
     },
   });
+  unlockPledgedPrizes(
+    state,
+    winners.map((w) => w.seatIdx),
+    events,
+  );
 }
 
 function dealNextStreet(
@@ -915,6 +1581,7 @@ function updateBettingEscalation(state: PokerTableState, actorIdx: number, newSt
 export interface PlayerActionOptions {
   turn?: string;
   amount?: number;
+  say?: string;
 }
 
 export function getRaiseBounds(
@@ -971,6 +1638,12 @@ export function applyBettingAction(
   const player = state.seats[idx]!;
   const toCall = Math.max(0, state.currentBet - player.streetBet);
   const events: Array<{ kind: string; payload: Record<string, unknown> }> = [];
+  const cleanSay = typeof options.say === 'string' ? options.say.replace(/\s+/g, ' ').trim().slice(0, 48) : '';
+  const applySay = () => {
+    if (cleanSay) {
+      player.speechBubble = { text: cleanSay, atSeq: state.actionSeq };
+    }
+  };
 
   if (action === 'fold') {
     player.folded = true;
@@ -978,6 +1651,7 @@ export function applyBettingAction(
     player.actedSinceFullRaise = true;
     player.lastAction = 'Fold';
     state.actionSeq++;
+    applySay();
     pushLog(state, idx, player.displayName, 'fold');
     events.push({ kind: 'player_acted', payload: { seatIdx: idx, action: 'fold' } });
     advanceAfterAction(state, idx, events);
@@ -992,6 +1666,7 @@ export function applyBettingAction(
     player.actedSinceFullRaise = true;
     player.lastAction = 'Check';
     state.actionSeq++;
+    applySay();
     pushLog(state, idx, player.displayName, 'check');
     events.push({ kind: 'player_acted', payload: { seatIdx: idx, action: 'check' } });
     advanceAfterAction(state, idx, events);
@@ -1007,6 +1682,7 @@ export function applyBettingAction(
     player.actedSinceFullRaise = true;
     player.lastAction = player.allIn ? `All-In ${player.streetBet}` : `Call ${paid}`;
     state.actionSeq++;
+    applySay();
     pushLog(state, idx, player.displayName, 'call', paid);
     events.push({ kind: 'player_acted', payload: { seatIdx: idx, action: 'call', amount: paid } });
     advanceAfterAction(state, idx, events);
@@ -1028,6 +1704,7 @@ export function applyBettingAction(
     player.actedSinceFullRaise = true;
     player.lastAction = `All-In ${newStreetBet}`;
     state.actionSeq++;
+    applySay();
     pushLog(state, idx, player.displayName, 'all_in', newStreetBet);
     events.push({ kind: 'player_acted', payload: { seatIdx: idx, action: 'all_in', amount: newStreetBet, paid } });
     advanceAfterAction(state, idx, events);
@@ -1064,6 +1741,7 @@ export function applyBettingAction(
       ? `Bet ${newStreetBet}`
       : `Raise ${newStreetBet}`;
   state.actionSeq++;
+  applySay();
   pushLog(state, idx, player.displayName, 'raise', newStreetBet);
   events.push({ kind: 'player_acted', payload: { seatIdx: idx, action: 'raise', amount: newStreetBet, paid } });
   advanceAfterAction(state, idx, events);
@@ -1110,6 +1788,9 @@ export function projectForSeat(state: PokerTableState, seat: RoomSeatRef): SeatP
       isActing: state.actingSeatIdx === s.seatIdx,
       lastAction: s.lastAction,
       showdownHand: showdownHandBySeat.get(s.seatIdx) ?? null,
+      isBot: s.isBot,
+      botStyle: s.botStyle,
+      speechBubble: s.speechBubble ? { ...s.speechBubble } : null,
     };
   });
 
@@ -1130,19 +1811,33 @@ export function projectForSeat(state: PokerTableState, seat: RoomSeatRef): SeatP
   let maxRaise: number | null = null;
   const legalActions: LegalActionDescriptor[] = [];
 
+  const fundedCount = state.seats.filter((s) => s !== null && s.connected && (s.stack > 0 || s.isBot)).length;
+  const openSeats = state.seats
+    .map((s, i) => (s === null ? i : -1))
+    .filter((i) => i >= 0);
+  const replaceableSeats = !isHandActive(state.phase)
+    ? state.seats
+        .map((s, i) => (s === null || s.isBot ? i : -1))
+        .filter((i) => i >= 0)
+    : openSeats;
+
   if (!me) {
-    const openSeats = state.seats
-      .map((s, i) => (s === null ? i : -1))
-      .filter((i) => i >= 0);
-    if (openSeats.length > 0) {
+    if (replaceableSeats.length > 0) {
       const actorKey = seat.actorId || seat.seatId;
       const sitStack = Object.hasOwn(state.departedStacks, actorKey)
         ? state.departedStacks[actorKey]
         : state.config.startingStack;
       legalActions.push({
         action: 'sit_down',
-        description: 'Take an open seat at the poker table.',
-        constraints: { openSeats, startingStack: sitStack },
+        description: 'Take an open seat (or replace an idle bot) at the poker table.',
+        constraints: { openSeats: replaceableSeats, startingStack: sitStack },
+      });
+    }
+    if (!isHandActive(state.phase) && fundedCount >= 2) {
+      legalActions.push({
+        action: 'start_hand',
+        description: "Deal the next hand of No-Limit Texas Hold'em.",
+        constraints: { fundedPlayers: fundedCount },
       });
     }
   } else {
@@ -1154,7 +1849,6 @@ export function projectForSeat(state: PokerTableState, seat: RoomSeatRef): SeatP
           constraints: { amount: state.config.startingStack },
         });
       }
-      const fundedCount = state.seats.filter((s) => s !== null && s.stack > 0).length;
       if (fundedCount >= 2) {
         legalActions.push({
           action: 'start_hand',
@@ -1222,6 +1916,140 @@ export function projectForSeat(state: PokerTableState, seat: RoomSeatRef): SeatP
       action: 'stand_up',
       description: 'Leave your seat (automatically folds if you are in an active hand).',
     });
+    legalActions.push({
+      action: 'table_talk',
+      description: 'Show a short speech bubble above your clay avatar.',
+    });
+  }
+
+  // Built-in bot controls (open to any room member for effortless table filling).
+  if (openSeats.length > 0) {
+    legalActions.push({
+      action: 'add_bot',
+      description: 'Seat a built-in AI clay strategy bot at an open seat.',
+      constraints: { openSeats },
+    });
+  }
+  const botSeats = state.seats.filter((s): s is SeatState => Boolean(s && s.isBot)).map((s) => s.seatIdx);
+  if (!isHandActive(state.phase) && botSeats.length > 0) {
+    legalActions.push({
+      action: 'remove_bot',
+      description: 'Remove a built-in bot from its seat between hands.',
+      constraints: { botSeats },
+    });
+  }
+  if (isHandActive(state.phase) && state.actingSeatIdx !== null && state.seats[state.actingSeatIdx]?.isBot) {
+    legalActions.push({
+      action: 'step_bot',
+      description: 'Advance the currently acting built-in strategy bot.',
+      constraints: { actingSeatIdx: state.actingSeatIdx },
+    });
+  }
+
+  // Strict per-seat Token Prize Pool projection:
+  // 1) Whenever a hand is active (preflop/flop/turn/river), inviteToken is NEVER projected to ANY seat
+  //    (including prior-hand unclaimed prizes).
+  // 2) Only between hands (waiting/showdown), an unlocked prize reveals inviteToken exclusively to its assigned winner.
+  const handActive = isHandActive(state.phase);
+  const viewerActorId = seat.actorId || seat.seatId;
+  let pendingClaimCount = 0;
+  let pendingClaimTokens = 0;
+
+  const visiblePrizes: PublicTokenPrizeView[] = state.prizes
+    .filter((p) => p.status !== 'revoked' && p.status !== 'revoking')
+    .map((p) => {
+      const isMySponsor = p.sponsorActorId === viewerActorId;
+      const canEscalate = p.status === 'pledged' && isMySponsor;
+      const canRevoke = p.status === 'pledged' && isMySponsor && !handActive;
+      const isMyUnlocked =
+        p.status === 'unlocked' &&
+        p.assignedWinnerActorId === viewerActorId &&
+        p.inviteToken.length > 0;
+      const canClaim = !handActive && isMyUnlocked;
+      if (handActive && isMyUnlocked) {
+        pendingClaimCount++;
+        pendingClaimTokens += p.tokenLimit;
+      }
+      const projected: PublicTokenPrizeView = {
+        prizeId: p.prizeId,
+        shareId: p.shareId,
+        sponsorActorId: p.sponsorActorId,
+        sponsorName: p.sponsorName,
+        label: p.label,
+        models: p.models.map((m) => ({ ...m })),
+        tokenLimit: p.tokenLimit,
+        status: p.status,
+        isMySponsor,
+        canEscalate,
+        canRevoke,
+        canClaim,
+        winnerSeatIndices: [...p.winnerSeatIndices],
+        winnerNames: [...p.winnerNames],
+        assignedWinnerActorId: p.assignedWinnerActorId,
+        assignedWinnerName: p.assignedWinnerName,
+        claimedByName: p.claimedByName,
+      };
+      if (canClaim) {
+        projected.inviteToken = p.inviteToken;
+      }
+      return projected;
+    });
+
+  const claimablePrizes = visiblePrizes.filter((p) => p.canClaim);
+  const pledgedPrizes = visiblePrizes.filter((p) => p.status === 'pledged');
+  const prizePool: TokenPrizePoolView = {
+    totalPledgedTokens: pledgedPrizes.reduce((sum, p) => sum + p.tokenLimit, 0),
+    totalClaimableTokens: claimablePrizes.reduce((sum, p) => sum + p.tokenLimit, 0),
+    pendingClaimCount,
+    pendingClaimTokens,
+    pledgedCount: pledgedPrizes.length,
+    prizes: visiblePrizes,
+    claimablePrizes,
+  };
+
+  legalActions.push({
+    action: 'pledge_prize',
+    description: 'Pledge a Maka shared model Token invite into the live prize pool.',
+  });
+  // Include sponsor/winner prizes across phase transitions in legalActions so completed external
+  // Model Share RPCs (updateShareLimit / revokeShare / acceptInvite) always converge cleanly on the table.
+  const myEscalatable = state.prizes
+    .filter((p) => p.sponsorActorId === viewerActorId && (p.status === 'pledged' || p.status === 'unlocked'))
+    .map((p) => p.shareId);
+  if (myEscalatable.length > 0) {
+    legalActions.push({
+      action: 'escalate_prize',
+      description: 'Increase or reconcile the Token budget of your sponsored prize.',
+      constraints: { shareIds: myEscalatable },
+    });
+  }
+  const myRevocable = state.prizes
+    .filter(
+      (p) =>
+        p.sponsorActorId === viewerActorId &&
+        ((p.status === 'pledged' && !handActive) || p.status === 'revoking' || p.status === 'revoked'),
+    )
+    .map((p) => p.shareId);
+  if (myRevocable.length > 0) {
+    legalActions.push({
+      action: 'revoke_prize',
+      description: 'Remove your revoked un-awarded Token prize from the pot.',
+      constraints: { shareIds: myRevocable },
+    });
+  }
+  const myReconcilableClaims = state.prizes
+    .filter(
+      (p) =>
+        p.assignedWinnerActorId === viewerActorId &&
+        (p.status === 'unlocked' || (p.status === 'claimed' && p.claimedByActorId === viewerActorId)),
+    )
+    .map((p) => p.shareId);
+  if (myReconcilableClaims.length > 0) {
+    legalActions.push({
+      action: 'claim_prize',
+      description: 'Mark a won Token prize as claimed after redeeming its inviteToken.',
+      constraints: { shareIds: myReconcilableClaims },
+    });
   }
 
   const turn = getTurnToken(state);
@@ -1269,6 +2097,7 @@ export function projectForSeat(state: PokerTableState, seat: RoomSeatRef): SeatP
       seats: publicSeats,
       lastResult: safeLastResult,
       recentLog: state.actionLog.slice(-12).map((e) => ({ ...e })),
+      prizePool,
     },
     legalActions,
     turn,

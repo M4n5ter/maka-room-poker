@@ -3,289 +3,351 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import pokerSpace, { decodeChipDragDatagram, encodeChipDragDatagram } from '../dist/room.host.js';
+import vm from 'node:vm';
+import pokerSpace, { decodeChipDragDatagram } from '../dist/room.host.js';
+import { PokerSpaceClient } from '../src/web/bridge.ts';
+import { PokerRagdollWorld } from '../src/web/ragdoll.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
-let modInstanceSeq = 0;
-function loadBuiltUiWithMockNsh({ autoMountBridge = null, initialNshLocale = 'en' } = {}) {
-  const uiCode = fs.readFileSync(path.join(ROOT, 'dist', 'room.ui.js'), 'utf8');
+/** Creates a faithful in-memory window.SpaceBridge + 6-method modelShare mock connected directly to SpaceHostRuntime. */
+function createWiredSpaceBridgeHarness(runtime, seatRef, modelShareState) {
+  const msgListeners = new Set();
+  const binListeners = new Set();
+  const modelShareCalls = [];
 
-  // Guard against regressions back to invalid browser/non-NSH APIs.
-  assert.equal(/\bAnimatedNode\b/.test(uiCode), false, 'dist/room.ui.js must not reference AnimatedNode');
-  assert.equal(/\bSound\b/.test(uiCode), false, 'dist/room.ui.js must not reference Sound');
-  assert.equal(/\bonDraw\b/.test(uiCode), false, 'dist/room.ui.js must use Canvas draw(cx, size), not onDraw');
-  assert.equal(/\bonPointer(?:Down|Move|Up)\b/.test(uiCode), false, 'dist/room.ui.js must use NSH press/mouse/touch events');
-
-  const cleanups = [];
-  const mounted = [];
-  const effects = [];
-
-  const shim = `
-const __state = globalThis.__testNshState;
-function signal(init) {
-  let v = init;
-  const fn = () => v;
-  fn.set = (next) => {
-    v = next;
-    for (const run of __state.effects) run();
+  const deliverEnvelope = (env) => {
+    const snap = env.snapshots?.get(seatRef.seatId);
+    if (snap) {
+      for (const fn of msgListeners) fn(snap);
+    }
+    const evs = env.events?.get(seatRef.seatId);
+    if (evs) {
+      for (const ev of evs) {
+        for (const fn of msgListeners) fn(ev);
+      }
+    }
   };
-  return fn;
-}
-function computed(fn) { return fn; }
-function effect(fn) {
-  __state.effects.push(fn);
-  fn();
-}
-function cleanup(fn) { __state.cleanups.push(fn); }
-function locale() { return __state.locale; }
-function mount(comp, props) {
-  const tree = comp(props || {});
-  __state.mounted.push(tree);
-  return () => {};
-}
-const View = 'View';
-const Text = 'Text';
-const Canvas = 'Canvas';
-const __tagMap = { view: 'View', text: 'Text', canvas: 'Canvas' };
-function element(tag) {
-  return { type: __tagMap[tag] ?? tag, props: { children: [] } };
-}
-function text(val) { return String(val ?? ''); }
-function prop(el, key, value) { el.props[key] = value; }
-function bindProp(el, key, fn) {
-  effect(() => { el.props[key] = fn(); });
-}
-function append(parent, child) {
-  if (child !== null && child !== undefined && child !== false) parent.props.children.push(child);
-}
-function insert(parent, child) {
-  if (child !== null && child !== undefined && child !== false) parent.props.children.push(child);
-}
-function component(comp, props) {
-  if (typeof comp === 'function') return comp(props || {});
-  return { type: __tagMap[comp] ?? comp, props: { ...(props || {}), children: [] } };
-}
-function setup() {}
-const rt = { target() {}, element, text, prop, bindProp, append, insert, component, setup };
-`;
-
-  const rewritten = uiCode
-    .replace(/^import\s+\*\s+as\s+rt\s+from\s+['"]nsh:rt['"];?\n?/gm, '')
-    .replace(/^import\s+\{[\s\S]*?\}\s+from\s+['"]nsh:rt['"];?\n?/gm, '')
-    .replace(/^import\s+[\s\S]*?from\s+['"]nsh['"];?/m, shim);
-  globalThis.__testNshState = { cleanups, mounted, effects, locale: initialNshLocale };
-  if (autoMountBridge) {
-    globalThis.SpaceBridge = autoMountBridge;
-  } else {
-    delete globalThis.SpaceBridge;
-  }
-
-  const modUrl = 'data:text/javascript;base64,' + Buffer.from(`// instance-${++modInstanceSeq}\n` + rewritten, 'utf8').toString('base64');
-  return import(modUrl).then((uiMod) => ({
-    uiMod,
-    mounted,
-    dispose() {
-      for (const fn of cleanups) fn();
-      delete globalThis.__testNshState;
-      delete globalThis.SpaceBridge;
-    },
-  }));
-}
-
-function walkTree(node, visitor) {
-  if (typeof node === 'function') return walkTree(node(), visitor);
-  if (Array.isArray(node)) {
-    for (const item of node) walkTree(item, visitor);
-    return;
-  }
-  if (node && typeof node === 'object' && node.props) {
-    visitor(node);
-    walkTree(node.props.children, visitor);
-  }
-}
-
-function collectTexts(node, out = []) {
-  if (typeof node === 'string' || typeof node === 'number') {
-    out.push(String(node));
-    return out;
-  }
-  if (typeof node === 'function') return collectTexts(node(), out);
-  if (Array.isArray(node)) {
-    for (const item of node) collectTexts(item, out);
-    return out;
-  }
-  if (node && typeof node === 'object' && node.props) {
-    collectTexts(node.props.children, out);
-  }
-  return out;
-}
-
-test('dist/room.ui.js auto-mounts via top-level mount(), uses real NSH Canvas/onLayout/gestures, has zero style thunks, and locks double-clicks', async () => {
-  const sentMessages = [];
-  const sentBinaries = [];
-  let onMsgHandler = null;
-  let onBinHandler = null;
 
   const bridge = {
-    postMessage(m) { sentMessages.push(m); },
-    onMessage(fn) { onMsgHandler = fn; return () => { onMsgHandler = null; }; },
-    postBinary(b) { sentBinaries.push(b); },
-    onBinary(fn) { onBinHandler = fn; return () => { onBinHandler = null; }; },
-  };
-
-  const harness = await loadBuiltUiWithMockNsh({ autoMountBridge: bridge, initialNshLocale: 'en' });
-  try {
-    // Top-level mount() must have mounted automatically when SpaceBridge is present.
-    assert.equal(harness.mounted.length, 1);
-    const rootTree = harness.mounted[0];
-    assert.equal(rootTree.type, 'View');
-    assert.deepEqual(sentMessages[0], { type: 'ready' });
-
-    const runtime = pokerSpace.createRuntime({
-      roomId: 'r-ui',
+    hostContext: {
+      locale: 'zh-CN',
+      theme: 'dark',
       spaceId: 'poker',
-      config: { seed: 11, startingStack: 1000, smallBlind: 10, bigBlind: 20 },
-    });
-    const p0 = { seatId: 's0', actorId: 'a0', memberId: 'm0', displayName: 'M4n5ter', kind: 'human' };
-    const p1 = { seatId: 's1', actorId: 'a1', memberId: 'm1', displayName: 'Claude', kind: 'agent' };
-    runtime.join(p0);
-    runtime.join(p1);
-    runtime.act('s0', { action: 'sit_down' });
-    runtime.act('s1', { action: 'sit_down' });
-    runtime.act('s0', { action: 'start_hand' });
-    const snap = runtime.observe('s0');
-
-    onMsgHandler(snap);
-    onBinHandler(encodeChipDragDatagram({ seatIdx: 1, x: 0.5, y: 0.5, amount: 120, dragging: true }));
-
-    let canvasDrawCalled = false;
-    let stageLayoutHandler = null;
-    let dragPuckNode = null;
-    let callBtnNode = null;
-
-    walkTree(rootTree, (node) => {
-      // Strictly forbid style thunks or function values inside style objects.
-      if (node.props.style !== undefined) {
-        assert.equal(typeof node.props.style, 'object', 'style prop must be a plain object, never a function');
-        for (const [k, v] of Object.entries(node.props.style)) {
-          assert.notEqual(typeof v, 'function', `style.${k} must not be a thunk function`);
+      roomId: runtime.roomId,
+      runtime: 'webview',
+      isCommunity: true,
+    },
+    modelShare: {
+      async listShareableModels() {
+        modelShareCalls.push(['listShareableModels']);
+        return {
+          connections: [
+            {
+              connectionId: 'conn-local-ds',
+              connectionName: 'Local DeepSeek',
+              models: [
+                { id: 'deepseek-r1', label: 'DeepSeek-R1' },
+                { id: 'deepseek-v3', label: 'DeepSeek-V3' },
+              ],
+            },
+          ],
+          externalAgents: [],
+        };
+      },
+      async createInvite(input) {
+        modelShareCalls.push(['createInvite', input]);
+        const shareId = `share_${++modelShareState.seq}`;
+        const inviteToken = `maka_inv_E2E_${shareId}_SECRET`;
+        const record = {
+          shareId,
+          label: input.label || 'DeepSeek-R1',
+          tokenLimit: input.tokenLimit ?? null,
+          tokensUsed: 0,
+          expiresAtMs: input.expiresAtMs ?? null,
+          status: 'active',
+          inviteToken,
+          redeemed: false,
+        };
+        modelShareState.shares.set(shareId, record);
+        return { ...record };
+      },
+      async updateShareLimit(input) {
+        modelShareCalls.push(['updateShareLimit', input]);
+        const rec = modelShareState.shares.get(input.shareId);
+        if (!rec) throw new Error('share not found');
+        rec.tokenLimit = input.tokenLimit ?? rec.tokenLimit;
+        return {
+          shareId: rec.shareId,
+          label: rec.label,
+          tokenLimit: rec.tokenLimit,
+          tokensUsed: rec.tokensUsed,
+          expiresAtMs: rec.expiresAtMs,
+          status: rec.status,
+        };
+      },
+      async acceptInvite(input) {
+        modelShareCalls.push(['acceptInvite', input]);
+        const rec = Array.from(modelShareState.shares.values()).find((r) => r.inviteToken === input.inviteToken);
+        if (!rec) throw new Error('invalid invite token');
+        if (rec.redeemed) throw new Error('share already redeemed');
+        if (rec.status === 'revoked') throw new Error('model share has been revoked');
+        rec.redeemed = true;
+        return {
+          sourceId: `src_${rec.shareId}`,
+          shareId: rec.shareId,
+          label: rec.label,
+          providerName: 'Local DeepSeek',
+          connectionStatus: 'connected',
+          tokenLimit: rec.tokenLimit,
+          tokensUsed: 0,
+          expiresAtMs: rec.expiresAtMs,
+          status: rec.status,
+        };
+      },
+      async listShares() {
+        modelShareCalls.push(['listShares']);
+        return { shares: Array.from(modelShareState.shares.values()), sources: [] };
+      },
+      async revokeShare(input) {
+        modelShareCalls.push(['revokeShare', input]);
+        const rec = modelShareState.shares.get(input.shareId);
+        if (!rec) return { revoked: false };
+        rec.status = 'revoked';
+        return { revoked: true };
+      },
+    },
+    ready() {
+      const env = runtime.join(seatRef);
+      deliverEnvelope(env);
+    },
+    send(payload) {
+      if (payload?.type === 'action') {
+        const res = runtime.act(seatRef.seatId, {
+          requestId: payload.requestId,
+          action: payload.action,
+          params: payload.params,
+          turn: payload.turn,
+        });
+        for (const fn of msgListeners) fn(res.reply);
+        for (const peer of modelShareState.peers) {
+          peer.deliverEnvelope(res);
         }
       }
-      if (node.type === 'Canvas') {
-        assert.equal(typeof node.props.draw, 'function', 'Canvas must provide draw(cx, size)');
-        const fakeCtx = {
-          fillStyle: '', strokeStyle: '', lineWidth: 1, globalAlpha: 1,
-          font: '', textAlign: 'left', textBaseline: 'alphabetic', shadowColor: '', shadowBlur: 0,
-          save() {}, restore() {}, clearRect() {}, beginPath() {}, closePath() {},
-          moveTo() {}, lineTo() {}, quadraticCurveTo() {}, arc() {}, ellipse() {},
-          rect() {}, fill() {}, stroke() {}, fillRect() {}, strokeRect() {}, fillText() {},
-          setLineDash() {}, createRadialGradient() { return { addColorStop() {} }; },
-        };
-        node.props.draw(fakeCtx, { width: 960, height: 560 });
-        canvasDrawCalled = true;
+    },
+    postMessage(payload) {
+      this.send(payload);
+    },
+    sendBinary(bytes) {
+      const packets = runtime.datagram(seatRef.seatId, new Uint8Array(bytes));
+      for (const pkt of packets) {
+        for (const peer of modelShareState.peers) {
+          if (pkt.recipients === 'all' || pkt.recipients.includes(peer.seatRef.seatId)) {
+            peer.deliverBinary(pkt.bytes);
+          }
+        }
       }
-      if (typeof node.props.onLayout === 'function') {
-        stageLayoutHandler = node.props.onLayout;
-      }
-      if (typeof node.props.onPressDown === 'function') {
-        dragPuckNode = node;
-      }
-      if (typeof node.props.onPress === 'function') {
-        const label = collectTexts(node).join('');
-        if (label.startsWith('Call ')) callBtnNode = node;
-      }
+    },
+    postBinary(bytes) {
+      this.sendBinary(bytes);
+    },
+    onMessage(cb) {
+      msgListeners.add(cb);
+      return () => msgListeners.delete(cb);
+    },
+    onBinary(cb) {
+      binListeners.add(cb);
+      return () => binListeners.delete(cb);
+    },
+  };
+
+  const peer = {
+    seatRef,
+    deliverEnvelope,
+    deliverBinary(bytes) {
+      for (const fn of binListeners) fn(bytes);
+    },
+  };
+  modelShareState.peers.push(peer);
+
+  return { bridge, modelShareCalls };
+}
+
+test('WebView SpaceBridge + 6-method modelShare end-to-end flow: sponsor -> mid-hand escalate -> showdown winner claim -> revoke -> 60Hz datagram', async () => {
+  const runtime = pokerSpace.createRuntime({
+    roomId: 'room-webview-e2e',
+    spaceId: 'poker',
+    config: { seed: 2026, startingStack: 1000, smallBlind: 10, bigBlind: 20 },
+  });
+
+  const shared = { seq: 0, shares: new Map(), peers: [] };
+  const s0 = { seatId: 's0', actorId: 'a0', memberId: 'm0', displayName: 'M4n5ter', kind: 'human' };
+  const s1 = { seatId: 's1', actorId: 'a1', memberId: 'm1', displayName: 'DeepSeek-Pro', kind: 'agent' };
+
+  const h0 = createWiredSpaceBridgeHarness(runtime, s0, shared);
+  const h1 = createWiredSpaceBridgeHarness(runtime, s1, shared);
+
+  let snap0 = null;
+  let snap1 = null;
+  const events1 = [];
+  const drags1 = [];
+
+  const client0 = new PokerSpaceClient(
+    {
+      onSnapshot: (s) => { snap0 = s; },
+      onEvent: () => {},
+      onHostContext: () => {},
+      onChipDrag: () => {},
+    },
+    h0.bridge,
+  );
+  const client1 = new PokerSpaceClient(
+    {
+      onSnapshot: (s) => { snap1 = s; },
+      onEvent: (e) => { events1.push(e); },
+      onHostContext: () => {},
+      onChipDrag: (f) => { drags1.push(f); },
+    },
+    h1.bridge,
+  );
+
+  try {
+    assert.ok(snap0 && snap1);
+    assert.equal(client0.hasModelShare, true);
+
+    // 1. Both sit down via SpaceBridge
+    assert.equal((await client0.act('sit_down')).ok, true);
+    assert.equal((await client1.act('sit_down')).ok, true);
+
+    // 2. Discover shareable models & sponsor 50M DeepSeek-R1 tokens into prize pool
+    const models = await client0.modelShare.listShareableModels();
+    assert.equal(models.connections[0].models[0].id, 'deepseek-r1');
+
+    const sponsorRes = await client0.sponsorTokenPrize({
+      models: [{ connectionId: 'conn-local-ds', modelId: 'deepseek-r1', label: 'DeepSeek-R1' }],
+      tokenLimit: 50_000_000,
+      label: 'DeepSeek-R1 Pot',
     });
+    assert.equal(sponsorRes.ok, true);
+    assert.equal(snap1.view.prizePool.totalPledgedTokens, 50_000_000);
+    assert.equal(snap1.view.prizePool.prizes[0].inviteToken, undefined);
 
-    assert.equal(canvasDrawCalled, true);
-    assert.ok(stageLayoutHandler, 'Stage View must expose onLayout({ bounds })');
-    assert.ok(dragPuckNode, 'Chip drag puck must expose onPressDown/onTouchStart');
-    assert.ok(callBtnNode, 'Call button should be rendered on acting seat turn');
+    // 3. Deal hand & test 60Hz binary chip drag datagram over SpaceBridge
+    assert.equal((await client0.act('start_hand')).ok, true);
+    client0.sendChipDrag({ seatIdx: 0, x: 0.45, y: 0.55, amount: 240, dragging: true });
+    assert.equal(drags1.length, 1);
+    assert.equal(drags1[0].amount, 240);
 
-    // Feed real NSH onLayout({ bounds: { origin, size } }) coordinates and test unified pagePosition drag -> drop into pot.
-    stageLayoutHandler({ bounds: { origin: { x: 0, y: 44 }, size: { width: 1000, height: 500 } } });
-    dragPuckNode.props.onPressDown({ pagePosition: { x: 800, y: 580 } });
-    rootTree.props.onMouseMove({ pagePosition: { x: 500, y: 294 } }); // y = 44 + 250 -> ny = 0.50 (pot zone)
-    rootTree.props.onMouseUp({ pagePosition: { x: 500, y: 294 } });
+    // 4. Mid-hand escalate: 50M -> 100M via updateShareLimit + escalate_prize!
+    const escRes = await client0.escalateTokenPrize(sponsorRes.shareId, 100_000_000);
+    assert.equal(escRes.ok, true);
+    assert.equal(snap1.view.prizePool.totalPledgedTokens, 100_000_000);
+    assert.equal(shared.shares.get(sponsorRes.shareId).tokenLimit, 100_000_000);
+    assert.ok(events1.some((e) => e.kind === 'prize_escalated'));
 
-    assert.ok(sentBinaries.length >= 2, 'Expected start + end binary chip-drag datagrams');
-    const firstFrame = decodeChipDragDatagram(sentBinaries[0]);
-    const endFrame = decodeChipDragDatagram(sentBinaries[sentBinaries.length - 1]);
-    assert.equal(firstFrame.dragging, true);
-    assert.equal(endFrame.dragging, false);
-    assert.ok(Math.abs(endFrame.x - 0.5) < 0.01 && Math.abs(endFrame.y - 0.5) < 0.01);
+    // 5. Ensure non-sponsor (client1) wins so sponsor doesn't self-win; also advance turn before claim to verify zero drift!
+    if (snap0.view.actingSeatIdx === 1) {
+      assert.equal((await client1.act('call')).ok, true);
+    }
+    assert.equal((await client0.act('fold')).ok, true);
 
-    // Drop committed an action; rapid second click while in-flight must be blocked by pendingAction lock.
-    const actionsAfterDrop = sentMessages.filter((m) => m.type === 'action');
-    assert.equal(actionsAfterDrop.length, 1);
-    callBtnNode.props.onPress();
-    assert.equal(sentMessages.filter((m) => m.type === 'action').length, 1, 'Pending lock must prevent double-click');
+    assert.equal(snap1.view.prizePool.claimablePrizes.length, 1);
+    assert.equal(snap0.view.prizePool.claimablePrizes.length, 0);
+    assert.ok(snap1.view.prizePool.claimablePrizes[0].inviteToken);
 
-    // Action result unlocks buttons, and host_context switches locale dynamically to zh-CN.
-    onMsgHandler({ type: 'action_result', requestId: actionsAfterDrop[0].requestId, ok: true });
-    onMsgHandler({ type: 'host_context', locale: 'zh-CN' });
-    const zhTexts = collectTexts(rootTree).join(' | ');
-    assert.ok(zhTexts.includes('弃牌'), `Expected zh-CN UI text, got: ${zhTexts}`);
-    assert.ok(zhTexts.includes('翻牌前'), `Expected zh-CN phase label, got: ${zhTexts}`);
+    // Simulate already-redeemed retry convergence: acceptInvite first succeeds, claim_prize converges cleanly!
+    const claimRes = await client1.claimWonPrizes(snap1.view.prizePool.claimablePrizes);
+    assert.equal(claimRes.claimed, 1);
+    assert.equal(claimRes.errors.length, 0);
+    assert.equal(shared.shares.get(sponsorRes.shareId).redeemed, true);
+
+    // 6. Pledge another prize and verify revokeShare RPC failure keeps table prize intact (pledged)!
+    const s2 = await client0.sponsorTokenPrize({
+      models: [{ connectionId: 'conn-local-ds', modelId: 'deepseek-v3', label: 'DeepSeek-V3' }],
+      tokenLimit: 10_000_000,
+    });
+    assert.equal(s2.ok, true);
+
+    const origRevoke = h0.bridge.modelShare.revokeShare;
+    h0.bridge.modelShare.revokeShare = async () => {
+      throw new Error('network_timeout');
+    };
+    const failedRev = await client0.revokeTokenPrize(s2.shareId);
+    assert.equal(failedRev.ok, false);
+    assert.equal(snap0.view.prizePool.totalPledgedTokens, 10_000_000, 'Table must retain pledged prize when revokeShare RPC fails');
+
+    // Retry while simulating concurrent start_hand + instant fold DURING async revokeShare RPC!
+    h0.bridge.modelShare.revokeShare = async (input) => {
+      // Hand starts and settles while revokeShare RPC is in flight
+      assert.equal((await client0.act('start_hand')).ok, true);
+      const actCli = snap0.view.actingSeatIdx === 0 ? client0 : client1;
+      assert.equal((await actCli.act('fold')).ok, true);
+      // Neither player unlocked the revoking share!
+      assert.equal(snap0.view.prizePool.claimablePrizes.length, 0);
+      assert.equal(snap1.view.prizePool.claimablePrizes.length, 0);
+      return origRevoke(input);
+    };
+    const revRes = await client0.revokeTokenPrize(s2.shareId);
+    assert.equal(revRes.ok, true);
+    assert.equal(shared.shares.get(s2.shareId).status, 'revoked');
+    assert.equal(snap0.view.prizePool.totalPledgedTokens, 0);
   } finally {
-    harness.dispose();
+    client0.dispose();
+    client1.dispose();
   }
 });
 
-test('dist/room.ui.js runs zero idle timers when table is in lobby with no active ghost drags', async () => {
-  const origSetInterval = globalThis.setInterval;
-  const origClearInterval = globalThis.clearInterval;
-  let activeIntervals = 0;
-  const handles = new Map();
-  let nextId = 1;
-  globalThis.setInterval = (fn, ms) => {
-    const id = nextId++;
-    activeIntervals++;
-    handles.set(id, { fn, ms });
-    return id;
-  };
-  globalThis.clearInterval = (id) => {
-    if (handles.delete(id)) activeIntervals--;
-  };
+test('2.5D ragdoll clay dealer physics animates deal, freakout hat-pop + golden Token rain, fold sigh, and showdown sweep', () => {
+  const world = new PokerRagdollWorld();
+  const basePose = world.getDealerPose();
 
-  let onMsg = null;
-  const bridge = {
-    postMessage() {},
-    onMessage(fn) { onMsg = fn; return () => {}; },
-    postBinary() {},
-    onBinary() { return () => {}; },
-  };
-  const harness = await loadBuiltUiWithMockNsh({ autoMountBridge: bridge });
-  try {
-    // Before snapshot arrives, actingSeatIdx is undefined/null -> no idle timer running.
-    assert.equal(activeIntervals, 0);
+  // Trigger Token Rain freakout -> visor launches upward & golden Token bricks rain down!
+  world.triggerFreakout('GOLD TOKEN RAIN!!', 6, 0);
+  assert.equal(world.mood, 'freakout');
+  assert.ok(world.tokenBricks.length >= 6);
+  assert.ok(world.cameraShake > 0.5);
 
-    const runtime = pokerSpace.createRuntime({ roomId: 'r-idle', spaceId: 'poker', config: { seed: 2 } });
-    const p0 = { seatId: 's0', actorId: 'a0', memberId: 'm0', displayName: 'A', kind: 'human' };
-    const p1 = { seatId: 's1', actorId: 'a1', memberId: 'm1', displayName: 'B', kind: 'agent' };
-    runtime.join(p0);
-    runtime.join(p1);
-    runtime.act('s0', { action: 'sit_down' });
-    runtime.act('s1', { action: 'sit_down' });
-
-    // Waiting lobby: actingSeatIdx === null -> still 0 timers!
-    onMsg(runtime.observe('s0'));
-    assert.equal(activeIntervals, 0);
-
-    // Active hand: actingSeatIdx !== null -> 1 animation timer starts.
-    runtime.act('s0', { action: 'start_hand' });
-    onMsg(runtime.observe('s0'));
-    assert.equal(activeIntervals, 1);
-
-    // Hand finishes (fold -> showdown, actingSeatIdx === null) -> timer stops immediately!
-    const actorIdx = runtime.observe('s0').view.actingSeatIdx;
-    runtime.act(actorIdx === 0 ? 's0' : 's1', { action: 'fold' });
-    onMsg(runtime.observe('s0'));
-    assert.equal(activeIntervals, 0);
-  } finally {
-    harness.dispose();
-    globalThis.setInterval = origSetInterval;
-    globalThis.clearInterval = origClearInterval;
+  let maxVisorY = basePose.visorPos[1];
+  for (let i = 0; i < 60; i++) {
+    world.step(1 / 60, [0, 0, 2], [{ seatIdx: 0, isActing: true, folded: false, allIn: true }]);
+    const pose = world.getDealerPose();
+    if (pose.visorPos[1] > maxVisorY) maxVisorY = pose.visorPos[1];
   }
+  assert.ok(maxVisorY > basePose.visorPos[1] + 0.5, 'Dealer emerald visor cap must visibly pop into mid-air');
+
+  // Verify bricks settle onto the table felt
+  for (let i = 0; i < 120; i++) {
+    world.step(1 / 60, null, []);
+  }
+  assert.ok(world.tokenBricks.every((b) => b.y >= 0.1 && b.y <= 0.35), 'Golden Token bricks should land on table felt');
+
+  // Trigger showdown sweep -> bricks sweep toward winner
+  world.triggerShowdownSweep([0, 0, 3.5], [0], 'Victory wiggle!');
+  assert.equal(world.mood, 'showdown_sweep');
+  for (let i = 0; i < 90; i++) {
+    world.step(1 / 60, null, [{ seatIdx: 0, isActing: false, folded: false, allIn: false }]);
+  }
+  assert.equal(world.tokenBricks.length, 0, 'Golden Token bricks sweep cleanly to the winning seat');
+
+  // Important #6: verify hand_started + preflop snapshot deduplicate deal animation (4 flying cards for 2 players, not 8)
+  const w2 = new PokerRagdollWorld();
+  const targets = [
+    { seatIdx: 0, cardPos: [0, 0.05, 2], cards: ['Ah', 'Kd'] },
+    { seatIdx: 1, cardPos: [0, 0.05, -1], cards: [null, null] },
+  ];
+  w2.triggerDeal(targets, 'Deal!', 'Oops!');
+  assert.equal(w2.flyingCards.length, 4, 'Two-player opening deal should spawn exactly 4 flying cards');
+
+  // Important #3: all-in auto-runout jumping 0 -> 5 community cards deals exact 5 cards (never 8)
+  const w3 = new PokerRagdollWorld();
+  w3.triggerStreetDeal(['As', 'Ks', 'Qs', 'Js', 'Ts'], 0);
+  assert.equal(w3.flyingCards.length, 5, 'All-in auto-runout should spawn exactly 5 community flying cards');
+
+  // Verify compiled web/index.html parses cleanly in V8 with zero syntax errors
+  const html = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8');
+  const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(html);
+  assert.ok(scriptMatch, 'web/index.html must contain bundled inline script');
+  new vm.Script(scriptMatch[1], { filename: 'web/index.html' });
+  assert.equal(/https?:\/\//i.test(html), false, 'web/index.html must be 100% offline');
 });
