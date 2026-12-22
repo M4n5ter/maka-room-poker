@@ -82,7 +82,6 @@ export function mountPokerWebView(
   let prevHandNumber = 0;
   let prevCommunityLen = 0;
   let dealtAnimationHandNumber = 0;
-  let dealtStreetKey = '';
   let busy = false;
   let raiseAmount = 40;
   let draggingChips = false;
@@ -161,16 +160,6 @@ export function mountPokerWebView(
     }
   }
 
-  function triggerStreetDealOnce(handNumber: number, cards: string[], prevLen: number): void {
-    if (cards.length <= 0) return;
-    const key = `${handNumber}:${cards.length}`;
-    if (key === dealtStreetKey) return;
-    dealtStreetKey = key;
-    const newCount = Math.max(1, cards.length - prevLen);
-    const startIdx = Math.max(0, cards.length - newCount);
-    world.triggerStreetDeal(cards.slice(startIdx), startIdx);
-  }
-
   function handleEvent(ev: SpaceEventMessage): void {
     const msgs = getMessages(locale);
     const view = snapshot?.view ?? null;
@@ -178,12 +167,6 @@ export function mountPokerWebView(
 
     if (ev.kind === 'hand_started' && view) {
       triggerOpeningDealOnce(view);
-      return;
-    }
-
-    if (ev.kind === 'street_dealt' && view) {
-      const cards = Array.isArray(payload.communityCards) ? (payload.communityCards as string[]) : view.communityCards;
-      triggerStreetDealOnce(view.handNumber, cards, prevCommunityLen);
       return;
     }
 
@@ -225,7 +208,11 @@ export function mountPokerWebView(
     }
 
     if (ev.kind === 'prize_rollover') {
-      showToast(msgs.tokenPot.rolloverToast, 'gold', 4200);
+      const toastText =
+        payload.reason === 'sponsor_won'
+          ? msgs.tokenPot.sponsorRolloverToast
+          : msgs.tokenPot.rolloverToast;
+      showToast(toastText, 'gold', 4200);
       return;
     }
 
@@ -240,8 +227,8 @@ export function mountPokerWebView(
 
   function handleSnapshot(snap: SnapshotMessage): void {
     const view = snap.view;
-    const isNewHand = view.handNumber > prevHandNumber && view.phase === 'preflop';
-    const grewBoard = view.communityCards.length > prevCommunityLen;
+    const isNewHand = view.handNumber > prevHandNumber;
+    const baseCommunityLen = isNewHand ? 0 : prevCommunityLen;
 
     snapshot = snap;
 
@@ -254,11 +241,11 @@ export function mountPokerWebView(
       world.syncTokenBrickCount(desiredBricks);
     }
 
-    if (isNewHand) {
-      dealtStreetKey = '';
+    if (isNewHand && view.phase !== 'waiting') {
       triggerOpeningDealOnce(view);
-    } else if (grewBoard) {
-      triggerStreetDealOnce(view.handNumber, view.communityCards, prevCommunityLen);
+    }
+    if (view.communityCards.length > baseCommunityLen) {
+      world.triggerStreetDeal(view.communityCards.slice(baseCommunityLen), baseCommunityLen);
     }
 
     prevHandNumber = view.handNumber;

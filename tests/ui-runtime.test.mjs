@@ -262,12 +262,24 @@ test('WebView SpaceBridge + 6-method modelShare end-to-end flow: sponsor -> mid-
     assert.equal(claimRes.errors.length, 0);
     assert.equal(shared.shares.get(sponsorRes.shareId).redeemed, true);
 
-    // 6. Pledge another prize in lobby/showdown and revoke via revokeShare + revoke_prize!
+    // 6. Pledge another prize and verify revokeShare RPC failure keeps table prize intact (pledged)!
     const s2 = await client0.sponsorTokenPrize({
       models: [{ connectionId: 'conn-local-ds', modelId: 'deepseek-v3', label: 'DeepSeek-V3' }],
       tokenLimit: 10_000_000,
     });
     assert.equal(s2.ok, true);
+
+    const origRevoke = h0.bridge.modelShare.revokeShare;
+    h0.bridge.modelShare.revokeShare = async () => {
+      throw new Error('network_timeout');
+    };
+    const failedRev = await client0.revokeTokenPrize(s2.shareId);
+    assert.equal(failedRev.ok, false);
+    assert.equal(snap0.view.prizePool.totalPledgedTokens, 10_000_000, 'Table must retain pledged prize when revokeShare RPC fails');
+
+    // Retry once revokeShare succeeds (even if a hand concurrently started!) -> converges cleanly
+    h0.bridge.modelShare.revokeShare = origRevoke;
+    assert.equal((await client0.act('start_hand')).ok, true);
     const revRes = await client0.revokeTokenPrize(s2.shareId);
     assert.equal(revRes.ok, true);
     assert.equal(shared.shares.get(s2.shareId).status, 'revoked');
@@ -318,6 +330,11 @@ test('2.5D ragdoll clay dealer physics animates deal, freakout hat-pop + golden 
   ];
   w2.triggerDeal(targets, 'Deal!', 'Oops!');
   assert.equal(w2.flyingCards.length, 4, 'Two-player opening deal should spawn exactly 4 flying cards');
+
+  // Important #3: all-in auto-runout jumping 0 -> 5 community cards deals exact 5 cards (never 8)
+  const w3 = new PokerRagdollWorld();
+  w3.triggerStreetDeal(['As', 'Ks', 'Qs', 'Js', 'Ts'], 0);
+  assert.equal(w3.flyingCards.length, 5, 'All-in auto-runout should spawn exactly 5 community flying cards');
 
   // Verify compiled web/index.html parses cleanly in V8 with zero syntax errors
   const html = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8');

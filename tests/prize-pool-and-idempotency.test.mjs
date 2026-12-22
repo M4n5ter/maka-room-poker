@@ -116,9 +116,11 @@ test('Token Prize Pool strictly hides inviteToken during active play, supports m
   });
   assert.equal(badEsc.reply.ok, false);
 
-  // Sponsor cannot revoke while hand is active!
-  const badRev = runtime.act(whale.seatId, { action: 'revoke_prize', params: { shareId: 'sh-1' } });
+  // Non-sponsor cannot revoke whale's prize!
+  const badRev = runtime.act(p0.seatId, { action: 'revoke_prize', params: { shareId: 'sh-1' } });
   assert.equal(badRev.reply.ok, false);
+  // UI hides revoke button during active hand (canRevoke: false)
+  assert.equal(runtime.observe(whale.seatId).view.prizePool.prizes[0].canRevoke, false);
 
   // Sponsor escalates 50M -> 100M mid-hand!
   const escRes = runtime.act(whale.seatId, {
@@ -263,7 +265,7 @@ test('split pot distributes multiple pledged Token prizes across winners with st
   const def = pokerSpace.definition;
   const state = def.initialState({ seed: 99, startingStack: 1000, smallBlind: 10, bigBlind: 20 });
   const p0 = makeSeat('p0', 'Alice', 'human');
-  const p1 = makeSeat('p1', 'Bob', 'human');
+  const p1 = makeSeat('p1', 'BobAgent', 'agent');
   const p2 = makeSeat('p2', 'CharlieSponsor', 'human');
 
   def.onJoin(state, p0);
@@ -476,8 +478,7 @@ test('Blocking #2: active next hand strictly hides inviteToken from prior-hand u
   const winnerActiveSnap = runtime.observe(winner.seatId);
   assert.equal(winnerActiveSnap.view.prizePool.pendingClaimCount, 1);
   assert.equal(winnerActiveSnap.view.prizePool.pendingClaimTokens, 60_000_000);
-  // Claiming mid-hand is rejected
-  assert.equal(runtime.act(winner.seatId, { action: 'claim_prize', params: { shareId: 'sh-prior-1' } }).reply.ok, false);
+  assert.equal(winnerActiveSnap.view.prizePool.prizes[0].canClaim, false);
 
   // Finish Hand #2 -> back in showdown, winner's inviteToken is restored and claimable!
   const act2Idx = runtime.observe(p0.seatId).view.actingSeatIdx;
@@ -586,5 +587,75 @@ test('Important #7: disconnected seated player (connected: false) sits out next 
   const actor = firstIdx === 0 ? p0 : p1;
   assert.equal(runtime.act(actor.seatId, { action: 'fold' }).reply.ok, true);
   assert.equal(runtime.observe(p0.seatId).view.phase, 'showdown');
+});
+
+test('R2 Blocking #1: prize accounting converges across showdown (escalate), next-hand start (claim), and concurrent hand start (revoke)', () => {
+  const runtime = pokerSpace.createRuntime({
+    roomId: 'room-r2-b1',
+    spaceId: 'poker',
+    config: { seed: 909, startingStack: 1000, smallBlind: 10, bigBlind: 20 },
+  });
+  const p0 = makeSeat('p0', 'HumanA', 'human');
+  const p1 = makeSeat('p1', 'AgentB', 'agent');
+  const whale = makeSeat('whale', 'SponsorWhale', 'human');
+
+  runtime.join(p0);
+  runtime.join(p1);
+  runtime.join(whale);
+  runtime.act(p0.seatId, { action: 'sit_down' });
+  runtime.act(p1.seatId, { action: 'sit_down' });
+
+  // 1) Escalate hits showdown: pledge 50M, hand settles (status -> unlocked), then escalate_prize(70M) converges!
+  runtime.act(whale.seatId, {
+    action: 'pledge_prize',
+    params: {
+      shareId: 'sh-esc-sd',
+      models: [{ modelId: 'deepseek-r1', label: 'DeepSeek-R1' }],
+      tokenLimit: 50_000_000,
+      inviteToken: 'maka_inv_ESC_SD',
+    },
+  });
+  runtime.act(p0.seatId, { action: 'start_hand' });
+  const firstIdx = runtime.observe(p0.seatId).view.actingSeatIdx;
+  const loser = firstIdx === 0 ? p0 : p1;
+  const winner = firstIdx === 0 ? p1 : p0;
+  runtime.act(loser.seatId, { action: 'fold' });
+  assert.equal(runtime.observe(p0.seatId).view.phase, 'showdown');
+
+  const escAfterSd = runtime.act(whale.seatId, {
+    action: 'escalate_prize',
+    params: { shareId: 'sh-esc-sd', newTokenLimit: 70_000_000 },
+  });
+  assert.equal(escAfterSd.reply.ok, true, `escalate_prize should converge after showdown: ${escAfterSd.reply.error}`);
+  assert.equal(runtime.observe(winner.seatId).view.prizePool.claimablePrizes[0].tokenLimit, 70_000_000);
+
+  // 2) Claim hits next-hand start: Hand #2 starts (preflop) before claim_prize arrives -> still reconciles to claimed!
+  assert.equal(runtime.act(p0.seatId, { action: 'start_hand' }).reply.ok, true);
+  assert.equal(runtime.observe(winner.seatId).view.phase, 'preflop');
+  assert.equal(JSON.stringify(runtime.observe(winner.seatId)).includes('maka_inv_ESC_SD'), false);
+
+  const claimDuringHand = runtime.act(winner.seatId, {
+    action: 'claim_prize',
+    params: { shareId: 'sh-esc-sd' },
+  });
+  assert.equal(claimDuringHand.reply.ok, true, `claim_prize should reconcile during active hand: ${claimDuringHand.reply.error}`);
+  assert.equal(runtime.observe(winner.seatId).view.prizePool.prizes.find((p) => p.shareId === 'sh-esc-sd').status, 'claimed');
+
+  // 3) Revoke hits concurrent active hand: after Host revokeShare succeeds, revoke_prize removes dead share cleanly!
+  runtime.act(whale.seatId, {
+    action: 'pledge_prize',
+    params: {
+      shareId: 'sh-rev-race',
+      models: [{ modelId: 'deepseek-v3', label: 'DeepSeek-V3' }],
+      tokenLimit: 25_000_000,
+      inviteToken: 'maka_inv_REV_RACE',
+    },
+  });
+  const revDuringHand = runtime.act(whale.seatId, {
+    action: 'revoke_prize',
+    params: { shareId: 'sh-rev-race' },
+  });
+  assert.equal(revDuringHand.reply.ok, true, `revoke_prize should converge revoked share: ${revDuringHand.reply.error}`);
+  assert.equal(runtime.observe(whale.seatId).view.prizePool.totalPledgedTokens, 0);
 });
 

@@ -28,6 +28,7 @@ export interface PokerV2Messages {
     claimedTag: (name: string) => string;
     unlockedTag: (name: string) => string;
     rolloverToast: string;
+    sponsorRolloverToast: string;
     modalTitle: string;
     selectModels: string;
     selectBudget: string;
@@ -1211,6 +1212,7 @@ const V2_MESSAGES: Record<SupportedLocale, PokerV2Messages> = {
       claimedTag: (n) => `Claimed by ${n}`,
       unlockedTag: (n) => `Won by ${n}`,
       rolloverToast: 'Bot won — Token jackpot rolls over to next hand!',
+      sponsorRolloverToast: 'Sponsor won the pot — Token prize rolls over to next hand!',
       modalTitle: 'Sponsor Model Token Prize Pool',
       selectModels: 'Choose local models to share',
       selectBudget: 'Token budget',
@@ -1260,6 +1262,7 @@ const V2_MESSAGES: Record<SupportedLocale, PokerV2Messages> = {
       claimedTag: (n) => `${n} 已领取`,
       unlockedTag: (n) => `归属 ${n}`,
       rolloverToast: '内置 Bot 获胜，Token 奖池滚入下一局！',
+      sponsorRolloverToast: '赞助人赢回奖池，Token 滚存至下一手！',
       modalTitle: '赞助模型 Token 奖池',
       selectModels: '选择要共享的本地模型',
       selectBudget: 'Token 额度',
@@ -1309,6 +1312,7 @@ const V2_MESSAGES: Record<SupportedLocale, PokerV2Messages> = {
       claimedTag: (n) => `${n} 已領取`,
       unlockedTag: (n) => `歸屬 ${n}`,
       rolloverToast: '內建 Bot 獲勝，Token 獎池滾入下一局！',
+      sponsorRolloverToast: '贊助人贏回獎池，Token 滾存至下一手！',
       modalTitle: '贊助模型 Token 獎池',
       selectModels: '選擇要共享的本地模型',
       selectBudget: 'Token 額度',
@@ -1358,6 +1362,7 @@ const V2_MESSAGES: Record<SupportedLocale, PokerV2Messages> = {
       claimedTag: (n) => `${n} 已領取`,
       unlockedTag: (n) => `歸屬 ${n}`,
       rolloverToast: '內置 Bot 贏咗，Token 獎池滾落下一鋪！',
+      sponsorRolloverToast: '贊助人贏返獎池，Token 滾存落下一鋪！',
       modalTitle: '贊助模型 Token 獎池',
       selectModels: '揀選要分享嘅本地模型',
       selectBudget: 'Token 額度',
@@ -1407,6 +1412,7 @@ const V2_MESSAGES: Record<SupportedLocale, PokerV2Messages> = {
       claimedTag: (n) => `${n} が受取済`,
       unlockedTag: (n) => `勝者: ${n}`,
       rolloverToast: 'ボット勝利 — Token賞金は次ハンドへキャリーオーバー！',
+      sponsorRolloverToast: 'スポンサー自身が勝利 — Token賞金は次ハンドへキャリーオーバー！',
       modalTitle: 'モデル Token 賞金プールを協賛',
       selectModels: '共有するローカルモデルを選択',
       selectBudget: 'Token 上限',
@@ -1456,6 +1462,7 @@ const V2_MESSAGES: Record<SupportedLocale, PokerV2Messages> = {
       claimedTag: (n) => `${n} 수령 완료`,
       unlockedTag: (n) => `우승: ${n}`,
       rolloverToast: '봇 승리 — Token 상금이 다음 핸드로 이월됩니다!',
+      sponsorRolloverToast: '후원자가 우승 — Token 상금이 다음 핸드로 이월됩니다!',
       modalTitle: '모델 Token 상금 풀 후원',
       selectModels: '공유할 로컬 모델 선택',
       selectBudget: 'Token 한도',
@@ -1505,6 +1512,7 @@ const V2_MESSAGES: Record<SupportedLocale, PokerV2Messages> = {
       claimedTag: (n) => `Reclamado por ${n}`,
       unlockedTag: (n) => `Ganado por ${n}`,
       rolloverToast: 'Ganó un bot — ¡el bote de Tokens pasa a la siguiente mano!',
+      sponsorRolloverToast: 'Ganó el patrocinador — ¡el premio en Tokens pasa a la siguiente mano!',
       modalTitle: 'Patrocinar bote de Tokens',
       selectModels: 'Elige modelos locales a compartir',
       selectBudget: 'Presupuesto de Tokens',
@@ -1554,6 +1562,7 @@ const V2_MESSAGES: Record<SupportedLocale, PokerV2Messages> = {
       claimedTag: (n) => `Récupéré par ${n}`,
       unlockedTag: (n) => `Gagné par ${n}`,
       rolloverToast: 'Un bot gagne — la cagnotte Tokens est reportée !',
+      sponsorRolloverToast: 'Le sponsor remporte le pot — le lot Tokens est reporté à la main suivante !',
       modalTitle: 'Sponsoriser la cagnotte de Tokens',
       selectModels: 'Choisir les modèles locaux à partager',
       selectBudget: 'Budget de Tokens',
@@ -1603,6 +1612,7 @@ const V2_MESSAGES: Record<SupportedLocale, PokerV2Messages> = {
       claimedTag: (n) => `Eingelöst von ${n}`,
       unlockedTag: (n) => `Gewonnen von ${n}`,
       rolloverToast: 'Bot gewinnt — Token-Jackpot wandert in die nächste Hand!',
+      sponsorRolloverToast: 'Sponsor gewinnt selbst — Token-Preis wandert in die nächste Hand!',
       modalTitle: 'Modell-Token-Preispool sponsern',
       selectModels: 'Lokale Modelle zum Teilen wählen',
       selectBudget: 'Token-Budget',
@@ -1652,6 +1662,7 @@ const V2_MESSAGES: Record<SupportedLocale, PokerV2Messages> = {
       claimedTag: (n) => `Resgatado por ${n}`,
       unlockedTag: (n) => `Vencido por ${n}`,
       rolloverToast: 'Bot venceu — o prêmio em Tokens acumula para a próxima mão!',
+      sponsorRolloverToast: 'Patrocinador venceu o pote — o prêmio em Tokens acumula para a próxima mão!',
       modalTitle: 'Patrocinar Prêmio em Tokens',
       selectModels: 'Escolha modelos locais para compartilhar',
       selectBudget: 'Limite de Tokens',
@@ -1701,6 +1712,7 @@ const V2_MESSAGES: Record<SupportedLocale, PokerV2Messages> = {
       claimedTag: (n) => `Забрал ${n}`,
       unlockedTag: (n) => `Победитель: ${n}`,
       rolloverToast: 'Победил бот — джекпот токенов переходит в следующую раздачу!',
+      sponsorRolloverToast: 'Спонсор выиграл банк — приз токенов переходит в следующую раздачу!',
       modalTitle: 'Спонсировать призовой пул токенов',
       selectModels: 'Выберите локальные модели',
       selectBudget: 'Лимит токенов',
@@ -1750,6 +1762,7 @@ const V2_MESSAGES: Record<SupportedLocale, PokerV2Messages> = {
       claimedTag: (n) => `Riscattato da ${n}`,
       unlockedTag: (n) => `Vinto da ${n}`,
       rolloverToast: 'Ha vinto un bot — il montepremi Token passa alla mano successiva!',
+      sponsorRolloverToast: 'Lo sponsor ha vinto il piatto — il premio Token passa alla mano successiva!',
       modalTitle: 'Sponsorizza Montepremi Token',
       selectModels: 'Scegli i modelli locali da condividere',
       selectBudget: 'Budget Token',

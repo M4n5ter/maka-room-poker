@@ -218,13 +218,6 @@ export class PokerSpaceClient {
     }
   }
 
-  /** Sends a turn-independent out-of-band prize action with a single idempotent retry on transient failure. */
-  private async actPrize(action: string, params: Record<string, unknown>): Promise<ActionResultMessage> {
-    const first = await this.act(action, params, '');
-    if (first.ok || first.code !== 'stale_turn') return first;
-    return this.act(action, params, '');
-  }
-
   /** High-level Sponsor Token Prize flow: createInvite -> turn-free pledge_prize (auto-revokes on host failure). */
   async sponsorTokenPrize(input: {
     models: Array<{ connectionId: string; modelId: string; label: string }>;
@@ -244,13 +237,17 @@ export class PokerSpaceClient {
       modelId: m.modelId,
       label: m.label,
     }));
-    const res = await this.actPrize('pledge_prize', {
-      shareId: created.shareId,
-      label: created.label || input.label || input.models.map((m) => m.label).join(' + '),
-      models: hostModels,
-      tokenLimit: created.tokenLimit ?? input.tokenLimit,
-      inviteToken: created.inviteToken,
-    });
+    const res = await this.act(
+      'pledge_prize',
+      {
+        shareId: created.shareId,
+        label: created.label || input.label || input.models.map((m) => m.label).join(' + '),
+        models: hostModels,
+        tokenLimit: created.tokenLimit ?? input.tokenLimit,
+        inviteToken: created.inviteToken,
+      },
+      '',
+    );
     if (!res.ok) {
       await ms.revokeShare({ shareId: created.shareId }).catch(() => undefined);
       return { ok: false, error: res.error || 'Failed to pledge prize' };
@@ -258,17 +255,17 @@ export class PokerSpaceClient {
     return { ok: true, shareId: created.shareId };
   }
 
-  /** High-level Mid-Hand Escalate flow: updateShareLimit -> turn-free idempotent escalate_prize. */
+  /** High-level Mid-Hand Escalate flow: updateShareLimit -> turn-free idempotent escalate_prize (converges even if showdown occurred concurrently). */
   async escalateTokenPrize(shareId: string, newTokenLimit: number): Promise<{ ok: boolean; error?: string }> {
     const ms = this.modelShare;
     if (!ms) return { ok: false, error: 'model_share_unavailable' };
     const updated = await ms.updateShareLimit({ shareId, tokenLimit: newTokenLimit });
     const appliedLimit = updated.tokenLimit ?? newTokenLimit;
-    const res = await this.actPrize('escalate_prize', { shareId, newTokenLimit: appliedLimit });
+    const res = await this.act('escalate_prize', { shareId, newTokenLimit: appliedLimit }, '');
     return res.ok ? { ok: true } : { ok: false, error: res.error };
   }
 
-  /** High-level Winner One-Click Claim flow: acceptInvite (reconciling already-redeemed retries) -> turn-free claim_prize. */
+  /** High-level Winner One-Click Claim flow: acceptInvite (reconciling already-redeemed retries) -> turn-free claim_prize (converges even if next hand started). */
   async claimWonPrizes(
     prizes: Array<{ shareId: string; inviteToken?: string }>,
   ): Promise<{ claimed: number; errors: string[] }> {
@@ -293,30 +290,29 @@ export class PokerSpaceClient {
         }
       }
       if (!acceptedOrAlreadyRedeemed) continue;
-      const hostRes = await this.actPrize('claim_prize', { shareId: p.shareId });
+      const hostRes = await this.act('claim_prize', { shareId: p.shareId }, '');
       if (hostRes.ok) claimed++;
       else errors.push(hostRes.error || `claim_prize failed for ${p.shareId}`);
     }
     return { claimed, errors };
   }
 
-  /** High-level Sponsor Revoke flow: lock & remove on host FIRST (turn-free), then revokeShare on Maka so a racing start_hand never leaves a dead invite in the pot. */
+  /** High-level Sponsor Revoke flow: revokeShare on Maka FIRST; only once revoked (or already revoked/missing), converge table state via revoke_prize. */
   async revokeTokenPrize(shareId: string): Promise<{ ok: boolean; error?: string }> {
     const ms = this.modelShare;
     if (!ms) return { ok: false, error: 'model_share_unavailable' };
-    const hostRes = await this.actPrize('revoke_prize', { shareId });
-    if (!hostRes.ok) {
-      return { ok: false, error: hostRes.error };
-    }
     try {
       await ms.revokeShare({ shareId });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.toLowerCase().includes('revoked')) {
+      const lower = msg.toLowerCase();
+      if (!lower.includes('revoked') && !lower.includes('not found')) {
+        // Real RPC failure: keep table prize intact so user can retry revoking.
         return { ok: false, error: msg };
       }
     }
-    return { ok: true };
+    const hostRes = await this.act('revoke_prize', { shareId }, '');
+    return hostRes.ok ? { ok: true } : { ok: false, error: hostRes.error };
   }
 
   dispose(): void {

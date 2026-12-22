@@ -873,8 +873,8 @@ export function escalatePrize(
   if (!prize) {
     return { ok: false, error: `Prize "${shareId}" not found`, events: [] };
   }
-  if (prize.status !== 'pledged') {
-    return { ok: false, error: 'Only currently pledged prizes can be escalated', events: [] };
+  if (prize.status !== 'pledged' && prize.status !== 'unlocked') {
+    return { ok: false, error: 'Only pledged or unlocked prizes can update their token limit', events: [] };
   }
   const actorId = seat.actorId || seat.seatId;
   if (prize.sponsorActorId !== actorId) {
@@ -944,9 +944,6 @@ export function claimPrize(
     // Idempotent retry convergence when winner already claimed this shareId.
     return { ok: true, events: [] };
   }
-  if (isHandActive(state.phase)) {
-    return { ok: false, error: 'Prizes can only be claimed between hands or at showdown', events: [] };
-  }
   if (prize.status !== 'unlocked') {
     return { ok: false, error: 'Prize is not unlocked for claiming', events: [] };
   }
@@ -1002,9 +999,6 @@ export function revokePrize(
   if (prize.status === 'revoked') {
     // Idempotent retry convergence when sponsor already revoked this shareId.
     return { ok: true, events: [] };
-  }
-  if (isHandActive(state.phase)) {
-    return { ok: false, error: 'Cannot revoke a pledged prize while a hand is in progress', events: [] };
   }
   if (prize.status !== 'pledged') {
     return { ok: false, error: 'Only un-awarded pledged prizes can be revoked', events: [] };
@@ -1065,11 +1059,9 @@ function unlockPledgedPrizes(
   let rrCursor = 0;
 
   for (const prize of pledged) {
-    // Maka model_share.rs rejects redeeming a share issued by the same Host, so never assign a prize
-    // back to its original sponsorActorId. In split pots with other human winners, prefer non-sponsor humans.
-    const nonSponsorReal = realWinnerSeats.filter((w) => (w.actorId || w.seatId) !== prize.sponsorActorId);
-    const nonSponsorHumans = nonSponsorReal.filter((w) => w.kind === 'human');
-    const eligible = nonSponsorHumans.length > 0 ? nonSponsorHumans : nonSponsorReal;
+    // Maka model_share.rs rejects redeeming a share issued by the same Host, so exclude only the
+    // original sponsorActorId (and built-in bots already excluded above). Humans and AI Agents share equally.
+    const eligible = realWinnerSeats.filter((w) => (w.actorId || w.seatId) !== prize.sponsorActorId);
 
     if (eligible.length === 0) {
       // Only the original sponsor (or built-in bots) won: keep status='pledged' so it rolls over cleanly
@@ -1971,27 +1963,40 @@ export function projectForSeat(state: PokerTableState, seat: RoomSeatRef): SeatP
     action: 'pledge_prize',
     description: 'Pledge a Maka shared model Token invite into the live prize pool.',
   });
-  const myEscalatable = pledgedPrizes.filter((p) => p.canEscalate).map((p) => p.shareId);
+  // Include sponsor/winner prizes across phase transitions in legalActions so completed external
+  // Model Share RPCs (updateShareLimit / revokeShare / acceptInvite) always converge cleanly on the table.
+  const myEscalatable = state.prizes
+    .filter((p) => p.sponsorActorId === viewerActorId && (p.status === 'pledged' || p.status === 'unlocked'))
+    .map((p) => p.shareId);
   if (myEscalatable.length > 0) {
     legalActions.push({
       action: 'escalate_prize',
-      description: 'Increase the Token budget of your pledged prize mid-hand.',
+      description: 'Increase or reconcile the Token budget of your sponsored prize.',
       constraints: { shareIds: myEscalatable },
     });
   }
-  const myRevocable = pledgedPrizes.filter((p) => p.canRevoke).map((p) => p.shareId);
+  const myRevocable = state.prizes
+    .filter((p) => p.sponsorActorId === viewerActorId && (p.status === 'pledged' || p.status === 'revoked'))
+    .map((p) => p.shareId);
   if (myRevocable.length > 0) {
     legalActions.push({
       action: 'revoke_prize',
-      description: 'Revoke your un-awarded pledged Token prize while no hand is active.',
+      description: 'Remove your revoked un-awarded Token prize from the pot.',
       constraints: { shareIds: myRevocable },
     });
   }
-  if (claimablePrizes.length > 0) {
+  const myReconcilableClaims = state.prizes
+    .filter(
+      (p) =>
+        p.assignedWinnerActorId === viewerActorId &&
+        (p.status === 'unlocked' || (p.status === 'claimed' && p.claimedByActorId === viewerActorId)),
+    )
+    .map((p) => p.shareId);
+  if (myReconcilableClaims.length > 0) {
     legalActions.push({
       action: 'claim_prize',
       description: 'Mark a won Token prize as claimed after redeeming its inviteToken.',
-      constraints: { shareIds: claimablePrizes.map((p) => p.shareId) },
+      constraints: { shareIds: myReconcilableClaims },
     });
   }
 
