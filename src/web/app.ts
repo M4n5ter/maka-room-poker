@@ -771,12 +771,58 @@ export function mountPokerWebView(
 
     const posMap = new Map<string, { x: number; y: number }>();
     const items: Array<{ key: string; html: string; x: number; y: number }> = [];
+    const domSizeMap = new Map<string, { w: number; h: number }>();
+    const existingNodes = worldOverlay.querySelectorAll('[data-anchor-key]');
+    for (let i = 0; i < existingNodes.length; i++) {
+      const el = existingNodes[i] as HTMLElement;
+      const k = el.getAttribute('data-anchor-key');
+      if (k && el.offsetWidth > 0 && el.offsetHeight > 0) {
+        domSizeMap.set(k, { w: el.offsetWidth, h: el.offsetHeight });
+      }
+    }
+
+    // Compute real viewport safe bounds dynamically from topBar & bottomDock so zero badges clip or overlap!
+    const rootRect = root.getBoundingClientRect();
+    const viewW = rootRect.width || (typeof window !== 'undefined' ? window.innerWidth : 1200);
+    const viewH = rootRect.height || (typeof window !== 'undefined' ? window.innerHeight : 820);
+    const topBarRect = topBar.getBoundingClientRect();
+    const dockRect = bottomDock.getBoundingClientRect();
+    const topSafeY = Math.max(96, (topBarRect.height > 0 ? topBarRect.bottom - rootRect.top : 84) + 16);
+    const dockTopRel = dockRect.height > 0 ? dockRect.top - rootRect.top : viewH - 16;
+    const dockLeftRel = dockRect.width > 0 ? dockRect.left - rootRect.left : viewW * 0.2;
+    const dockRightRel = dockRect.width > 0 ? dockRect.right - rootRect.left : viewW * 0.8;
+    const bottomSafeOpenY = Math.min(viewH - 44, dockTopRel - 28);
+    const bottomSafeSeatY = Math.min(viewH - 54, dockTopRel - 38);
+    const safePadX = 82;
+    const clampX = (x: number) => Math.max(safePadX, Math.min(viewW - safePadX, x));
+    const clampY = (y: number, maxY: number) => Math.max(topSafeY, Math.min(maxY, y));
+
+    interface RectBox {
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+    }
+    const obstacles: RectBox[] = [];
+    const overlapArea = (a: RectBox, b: RectBox): number => {
+      const dx = Math.min(a.x + a.w * 0.5, b.x + b.w * 0.5) - Math.max(a.x - a.w * 0.5, b.x - b.w * 0.5);
+      if (dx <= 0) return 0;
+      const dy = Math.min(a.y + a.h * 0.5, b.y + b.h * 0.5) - Math.max(a.y - a.h * 0.5, b.y - b.h * 0.5);
+      return dy <= 0 ? 0 : dx * dy;
+    };
 
     if (world.dealerSpeech && anchors.dealerBubble.visible) {
+      const dx = Math.max(130, Math.min(viewW - 130, anchors.dealerBubble.x));
+      const dy = Math.max(topSafeY - 10, anchors.dealerBubble.y);
+      const sz = domSizeMap.get('dealer-bubble') ?? {
+        w: Math.min(250, Math.max(110, world.dealerSpeech.length * 7.5 + 28)),
+        h: 30,
+      };
+      obstacles.push({ x: dx, y: dy, w: sz.w + 10, h: sz.h + 8 });
       items.push({
         key: 'dealer-bubble',
-        x: anchors.dealerBubble.x,
-        y: anchors.dealerBubble.y,
+        x: dx,
+        y: dy,
         html: `<div class="anchor-el speech-bubble dealer-bubble" data-anchor-key="dealer-bubble">${escapeHtml(world.dealerSpeech)}</div>`,
       });
     }
@@ -790,22 +836,27 @@ export function mountPokerWebView(
       });
     }
 
-    // Compute real viewport safe bounds dynamically from topBar & bottomDock so zero badges clip or overlap!
-    const rootRect = root.getBoundingClientRect();
-    const viewW = rootRect.width || (typeof window !== 'undefined' ? window.innerWidth : 1200);
-    const viewH = rootRect.height || (typeof window !== 'undefined' ? window.innerHeight : 820);
-    const topBarRect = topBar.getBoundingClientRect();
-    const dockRect = bottomDock.getBoundingClientRect();
-    const topSafeY = Math.max(104, (topBarRect.height > 0 ? topBarRect.bottom - rootRect.top : 90) + 18);
-    const dockTopRel = dockRect.height > 0 ? dockRect.top - rootRect.top : viewH - 16;
-    const bottomSafeOpenY = Math.min(viewH - 44, dockTopRel - 28);
-    const bottomSafeSeatY = Math.min(viewH - 60, dockTopRel - 44);
-    const safePadX = 86;
-    const clampX = (x: number) => Math.max(safePadX, Math.min(viewW - safePadX, x));
-    const clampY = (y: number, maxY: number) => Math.max(topSafeY, Math.min(maxY, y));
+    // Reserve board & seat hole-card footprints as soft keep-out zones so speech bubbles never cover cards
+    const cardKeepOuts: RectBox[] = [];
+    if (view.communityCards.length > 0 && anchors.boardCenter.visible) {
+      const boardW = Math.min(viewW * 0.44, Math.max(260, viewW * 0.34));
+      const boardH = Math.min(110, Math.max(76, viewH * 0.13));
+      cardKeepOuts.push({ x: anchors.boardCenter.x, y: anchors.boardCenter.y, w: boardW, h: boardH });
+    }
 
     const winnerSet = new Set(view.lastResult?.winners.map((w) => w.seatIdx) ?? []);
     const handActive = view.phase !== 'waiting' && view.phase !== 'showdown';
+    const pendingBubbles: Array<{
+      seatIdx: number;
+      key: string;
+      text: string;
+      anchorX: number;
+      anchorY: number;
+      badgeX: number;
+      badgeY: number;
+      badgeW: number;
+      badgeH: number;
+    }> = [];
 
     for (const sa of anchors.seats) {
       const seat = view.seats[sa.seatIdx];
@@ -813,10 +864,14 @@ export function mountPokerWebView(
       if (!seat) {
         if (view.mySeatIdx === null) {
           const k = `open-${sa.seatIdx}`;
+          const ox = clampX(sa.badge.x);
+          const oy = clampY(sa.badge.y, bottomSafeOpenY);
+          const sz = domSizeMap.get(k) ?? { w: 108, h: 32 };
+          obstacles.push({ x: ox, y: oy, w: sz.w + 8, h: sz.h + 8 });
           items.push({
             key: k,
-            x: clampX(sa.badge.x),
-            y: clampY(sa.badge.y, bottomSafeOpenY),
+            x: ox,
+            y: oy,
             html: `<button class="anchor-el seat-open-btn" data-anchor-key="${k}" data-sit-seat="${sa.seatIdx}">+ ${escapeHtml(msgs.sitSeat(sa.seatIdx + 1))}</button>`,
           });
         }
@@ -848,10 +903,18 @@ export function mountPokerWebView(
         .join(' ');
 
       const bk = `seat-${sa.seatIdx}`;
+      const bx = clampX(sa.badge.x);
+      const by = clampY(sa.badge.y, bottomSafeSeatY);
+      const bsz = domSizeMap.get(bk) ?? {
+        w: Math.min(156, Math.max(110, seat.displayName.length * 7.6 + 46)),
+        h: actLabel ? 62 : 46,
+      };
+      obstacles.push({ x: bx, y: by, w: bsz.w + 10, h: bsz.h + 10 });
+
       items.push({
         key: bk,
-        x: clampX(sa.badge.x),
-        y: clampY(sa.badge.y, bottomSafeSeatY),
+        x: bx,
+        y: by,
         html: `<div class="${cls}" data-anchor-key="${bk}">${removeBotBtn}<div class="seat-name-row">${roleBadge}<span>${escapeHtml(seat.displayName)}</span></div><div class="seat-stack">${escapeHtml(formatMoney(seat.stack))}</div>${actLabel ? `<div class="seat-action-tag">${escapeHtml(actLabel)}</div>` : ''}</div>`,
       });
 
@@ -865,15 +928,109 @@ export function mountPokerWebView(
         });
       }
 
+      if (seat.cardCount > 0 && !seat.folded && sa.card.visible) {
+        const cw = Math.min(130, Math.max(92, viewW * 0.105));
+        const ch = Math.min(82, Math.max(60, viewH * 0.105));
+        cardKeepOuts.push({ x: sa.card.x, y: sa.card.y, w: cw, h: ch });
+      }
+
       if (seat.speechBubble && sa.bubble.visible) {
-        const bubk = `bub-${sa.seatIdx}`;
-        items.push({
-          key: bubk,
-          x: Math.max(96, Math.min(viewW - 96, sa.bubble.x)),
-          y: Math.max(topSafeY - 8, Math.min(bottomSafeSeatY - 38, sa.bubble.y)),
-          html: `<div class="anchor-el speech-bubble" data-anchor-key="${bubk}">${escapeHtml(seat.speechBubble.text)}</div>`,
+        pendingBubbles.push({
+          seatIdx: sa.seatIdx,
+          key: `bub-${sa.seatIdx}`,
+          text: seat.speechBubble.text,
+          anchorX: sa.bubble.x,
+          anchorY: sa.bubble.y,
+          badgeX: bx,
+          badgeY: by,
+          badgeW: bsz.w,
+          badgeH: bsz.h,
         });
       }
+    }
+
+    // Reserve the actual bottomDock rectangle as a bubble obstacle instead of clipping open left/right corners
+    if (dockRect.width > 0 && dockRect.height > 0) {
+      obstacles.push({
+        x: (dockLeftRel + dockRightRel) * 0.5,
+        y: dockTopRel + dockRect.height * 0.5,
+        w: dockRect.width + 12,
+        h: dockRect.height + 10,
+      });
+    }
+
+    // Place speech bubbles in a second pass with deterministic outward-first avoidance against badges, cards, dock & bubbles
+    const bubMinY = Math.max(66, (topBarRect.height > 0 ? topBarRect.bottom - rootRect.top : 56) + 18);
+    const bubMaxY = viewH - 22;
+    for (const pb of pendingBubbles) {
+      const sz = domSizeMap.get(pb.key) ?? {
+        w: Math.min(154, Math.max(76, pb.text.length * 7.2 + 24)),
+        h: 28,
+      };
+      const halfW = sz.w * 0.5;
+      const minX = halfW + 10;
+      const maxX = viewW - halfW - 10;
+      const clampBX = (x: number) => Math.max(minX, Math.min(maxX, x));
+      const clampBY = (y: number) => Math.max(bubMinY, Math.min(bubMaxY, y));
+
+      const outward = pb.badgeX < viewW * 0.5 ? -1 : 1;
+      const baseX = clampBX(pb.anchorX);
+      const baseY = clampBY(pb.anchorY);
+      const sideOutX = clampBX(pb.badgeX + outward * (pb.badgeW * 0.5 + halfW + 10));
+      const sideInX = clampBX(pb.badgeX - outward * (pb.badgeW * 0.5 + halfW + 10));
+      const aboveBadgeY = clampBY(pb.badgeY - pb.badgeH * 0.5 - sz.h * 0.5 - 8);
+      const belowBadgeY = clampBY(pb.badgeY + pb.badgeH * 0.5 + sz.h * 0.5 + 8);
+
+      const candidates: Array<{ x: number; y: number }> = [
+        // 1. Directly above clay head (ideal for upper & mid seats)
+        { x: baseX, y: baseY },
+        { x: clampBX(baseX + outward * 28), y: baseY },
+        { x: clampBX(baseX + outward * 28), y: clampBY(baseY - 22) },
+        // 2. Just below or beside the seat's own badge in open outer margin (ideal for lower & bottom seats)
+        { x: clampBX(pb.badgeX), y: belowBadgeY },
+        { x: clampBX(pb.badgeX + outward * 24), y: belowBadgeY },
+        { x: sideOutX, y: clampBY(pb.badgeY) },
+        { x: sideOutX, y: clampBY(pb.badgeY - 22) },
+        { x: sideOutX, y: clampBY(pb.badgeY + 22) },
+        // 3. Above own badge / slightly outward
+        { x: clampBX(pb.badgeX), y: aboveBadgeY },
+        { x: clampBX(pb.badgeX + outward * 36), y: aboveBadgeY },
+        { x: clampBX(pb.badgeX - outward * 24), y: belowBadgeY },
+        // 4. Outer corner fallback or inward beside badge (only if clear of cards)
+        { x: clampBX(pb.badgeX + outward * 64), y: clampBY(pb.badgeY + 34) },
+        { x: sideInX, y: clampBY(pb.badgeY) },
+        { x: sideInX, y: clampBY(pb.badgeY + 24) },
+        { x: clampBX(baseX - outward * 48), y: baseY },
+      ];
+
+      let best = candidates[0]!;
+      let bestScore = Number.POSITIVE_INFINITY;
+      for (const c of candidates) {
+        const box: RectBox = { x: c.x, y: c.y, w: sz.w + 8, h: sz.h + 6 };
+        let hardPenalty = 0;
+        for (const ob of obstacles) {
+          hardPenalty += overlapArea(box, ob);
+        }
+        let cardPenalty = 0;
+        for (const cb of cardKeepOuts) {
+          cardPenalty += overlapArea(box, cb);
+        }
+        const dist = Math.hypot(c.x - pb.badgeX, c.y - (pb.badgeY - 20));
+        const score = hardPenalty * 2000 + cardPenalty * 400 + dist;
+        if (score < bestScore) {
+          bestScore = score;
+          best = c;
+          if (hardPenalty === 0 && cardPenalty === 0 && dist < 85) break;
+        }
+      }
+
+      obstacles.push({ x: best.x, y: best.y, w: sz.w + 8, h: sz.h + 6 });
+      items.push({
+        key: pb.key,
+        x: best.x,
+        y: best.y,
+        html: `<div class="anchor-el speech-bubble" data-anchor-key="${pb.key}">${escapeHtml(pb.text)}</div>`,
+      });
     }
 
     const sig = items.map((it) => it.html).join('|');

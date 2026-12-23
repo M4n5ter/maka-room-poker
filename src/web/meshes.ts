@@ -327,13 +327,15 @@ export function buildVisorBrimMesh(segs = 18): MeshGeometry {
 
 export const CARD_ATLAS_COLS = 13;
 export const CARD_ATLAS_ROWS = 5;
+export const CARD_ATLAS_CELL_W = 304;
+export const CARD_ATLAS_CELL_H = 426;
 
 const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', 'T', 'J', 'Q', 'K', 'A'];
-const SUITS: Array<{ code: string; sym: string; color: string }> = [
-  { code: 's', sym: '♠', color: '#131826' },
-  { code: 'h', sym: '♥', color: '#d92d3a' },
-  { code: 'd', sym: '♦', color: '#d92d3a' },
-  { code: 'c', sym: '♣', color: '#131826' },
+const SUITS: Array<{ code: 's' | 'h' | 'd' | 'c'; color: string }> = [
+  { code: 's', color: '#0f172a' },
+  { code: 'h', color: '#dc2626' },
+  { code: 'd', color: '#dc2626' },
+  { code: 'c', color: '#0f172a' },
 ];
 
 export function cardCodeToAtlasCell(code: string | null): { col: number; row: number } {
@@ -344,9 +346,79 @@ export function cardCodeToAtlasCell(code: string | null): { col: number; row: nu
   return { col: rankIdx, row: suitIdx };
 }
 
+function drawSuitPip(
+  ctx: CanvasRenderingContext2D,
+  suit: 's' | 'h' | 'd' | 'c',
+  cx: number,
+  cy: number,
+  size: number,
+  color: string,
+): void {
+  const s = size * 0.5;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = color;
+
+  if (suit === 'd') {
+    ctx.beginPath();
+    ctx.moveTo(0, -s * 1.02);
+    ctx.quadraticCurveTo(s * 0.42, -s * 0.34, s * 0.88, 0);
+    ctx.quadraticCurveTo(s * 0.42, s * 0.34, 0, s * 1.02);
+    ctx.quadraticCurveTo(-s * 0.42, s * 0.34, -s * 0.88, 0);
+    ctx.quadraticCurveTo(-s * 0.42, -s * 0.34, 0, -s * 1.02);
+    ctx.closePath();
+    ctx.fill();
+  } else if (suit === 'h') {
+    ctx.beginPath();
+    ctx.moveTo(0, s * 0.96);
+    ctx.bezierCurveTo(-s * 1.08, s * 0.3, -s * 1.12, -s * 0.62, -s * 0.5, -s * 0.88);
+    ctx.bezierCurveTo(-s * 0.16, -s * 1.02, 0, -s * 0.72, 0, -s * 0.46);
+    ctx.bezierCurveTo(0, -s * 0.72, s * 0.16, -s * 1.02, s * 0.5, -s * 0.88);
+    ctx.bezierCurveTo(s * 1.12, -s * 0.62, s * 1.08, s * 0.3, 0, s * 0.96);
+    ctx.closePath();
+    ctx.fill();
+  } else if (suit === 's') {
+    ctx.beginPath();
+    ctx.moveTo(0, -s * 1.02);
+    ctx.bezierCurveTo(s * 0.24, -s * 0.68, s * 1.06, -s * 0.12, s * 0.94, s * 0.36);
+    ctx.bezierCurveTo(s * 0.84, s * 0.72, s * 0.34, s * 0.74, s * 0.12, s * 0.46);
+    ctx.lineTo(s * 0.34, s * 0.98);
+    ctx.lineTo(-s * 0.34, s * 0.98);
+    ctx.lineTo(-s * 0.12, s * 0.46);
+    ctx.bezierCurveTo(-s * 0.34, s * 0.74, -s * 0.84, s * 0.72, -s * 0.94, s * 0.36);
+    ctx.bezierCurveTo(-s * 1.06, -s * 0.12, -s * 0.24, -s * 0.68, 0, -s * 1.02);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // Bold 3-lobe club silhouette: separate beginPath per lobe to avoid inter-arc chords
+    const r = s * 0.44;
+    const lobes: Array<[number, number, number]> = [
+      [0, -s * 0.44, r],
+      [-s * 0.47, s * 0.16, r],
+      [s * 0.47, s * 0.16, r],
+      [0, s * 0.04, s * 0.26],
+    ];
+    for (const [lx, ly, lr] of lobes) {
+      ctx.beginPath();
+      ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.16, s * 0.16);
+    ctx.lineTo(s * 0.16, s * 0.16);
+    ctx.lineTo(s * 0.34, s * 0.98);
+    ctx.lineTo(-s * 0.34, s * 0.98);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
 export function buildCardAtlasCanvas(): HTMLCanvasElement {
-  const cellW = 96;
-  const cellH = 136;
+  const cellW = CARD_ATLAS_CELL_W;
+  const cellH = CARD_ATLAS_CELL_H;
   const canvas = document.createElement('canvas');
   canvas.width = CARD_ATLAS_COLS * cellW;
   canvas.height = CARD_ATLAS_ROWS * cellH;
@@ -365,6 +437,7 @@ export function buildCardAtlasCanvas(): HTMLCanvasElement {
     ctx!.closePath();
   }
 
+  // Broadcast Jumbo-Index faces: pure bright white + bold crisp border + huge rank & vector suit
   for (let row = 0; row < 4; row++) {
     const suit = SUITS[row]!;
     for (let col = 0; col < 13; col++) {
@@ -372,75 +445,92 @@ export function buildCardAtlasCanvas(): HTMLCanvasElement {
       const x = col * cellW;
       const y = row * cellH;
 
-      ctx.fillStyle = '#fcfaf4';
-      roundedRectPath(x + 2, y + 2, cellW - 4, cellH - 4, 10);
+      // Full-cell bleed fill prevents mipmap seam artifacts around card perimeter
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(x, y, cellW, cellH);
+
+      ctx.fillStyle = '#ffffff';
+      roundedRectPath(x + 7, y + 7, cellW - 14, cellH - 14, 24);
       ctx.fill();
-      ctx.strokeStyle = '#d7cfc0';
-      ctx.lineWidth = 2;
+
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 7;
+      roundedRectPath(x + 7, y + 7, cellW - 14, cellH - 14, 24);
       ctx.stroke();
 
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 2;
+      roundedRectPath(x + 15, y + 15, cellW - 30, cellH - 30, 18);
+      ctx.stroke();
+
+      // Huge bold top rank (occupies ~50-60% of card width for instant readability at 36px)
+      ctx.save();
       ctx.fillStyle = suit.color;
-      ctx.font = '800 24px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(rankLabel, x + 10, y + 10);
-
-      ctx.font = '700 20px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(suit.sym, x + 11, y + 36);
-
-      ctx.font = '700 50px -apple-system, BlinkMacSystemFont, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(suit.sym, x + cellW * 0.5, y + cellH * 0.58);
-
-      ctx.save();
-      ctx.translate(x + cellW - 10, y + cellH - 10);
-      ctx.rotate(Math.PI);
-      ctx.font = '800 20px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(rankLabel, 0, 0);
+      if (rankLabel === '10') {
+        ctx.translate(x + cellW * 0.5, y + cellH * 0.29);
+        ctx.scale(0.84, 1.0);
+        ctx.font = '900 182px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif';
+        ctx.fillText('10', 0, 0);
+      } else {
+        ctx.font = '900 198px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif';
+        ctx.fillText(rankLabel, x + cellW * 0.5, y + cellH * 0.29);
+      }
       ctx.restore();
+
+      // Huge crisp vector suit symbol in lower half
+      drawSuitPip(ctx, suit.code, x + cellW * 0.5, y + cellH * 0.71, 172, suit.color);
     }
   }
 
-  // Row 4, Col 0: ornate navy & gold card back
+  // Row 4, Col 0: high-res ornate navy & gold card back
   {
     const x = 0;
     const y = 4 * cellH;
-    ctx.fillStyle = '#faf8f2';
-    roundedRectPath(x + 2, y + 2, cellW - 4, cellH - 4, 10);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(x, y, cellW, cellH);
+
+    ctx.fillStyle = '#f8fafc';
+    roundedRectPath(x + 7, y + 7, cellW - 14, cellH - 14, 24);
     ctx.fill();
 
     const grad = ctx.createLinearGradient(x, y, x + cellW, y + cellH);
-    grad.addColorStop(0, '#1e356d');
-    grad.addColorStop(1, '#102047');
+    grad.addColorStop(0, '#1d3c7a');
+    grad.addColorStop(1, '#0f214b');
     ctx.fillStyle = grad;
-    roundedRectPath(x + 7, y + 7, cellW - 14, cellH - 14, 7);
+    roundedRectPath(x + 22, y + 22, cellW - 44, cellH - 44, 16);
     ctx.fill();
 
-    ctx.strokeStyle = '#e5b95c';
-    ctx.lineWidth = 2;
-    roundedRectPath(x + 12, y + 12, cellW - 24, cellH - 24, 5);
+    ctx.strokeStyle = '#f0c45e';
+    ctx.lineWidth = 5;
+    roundedRectPath(x + 34, y + 34, cellW - 68, cellH - 68, 12);
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(229, 185, 92, 0.35)';
-    for (let gx = x + 22; gx <= x + cellW - 22; gx += 16) {
-      for (let gy = y + 24; gy <= y + cellH - 24; gy += 18) {
+    ctx.fillStyle = 'rgba(240, 196, 94, 0.34)';
+    for (let gx = x + 64; gx <= x + cellW - 64; gx += 44) {
+      for (let gy = y + 68; gy <= y + cellH - 68; gy += 48) {
         ctx.beginPath();
-        ctx.moveTo(gx, gy - 5);
-        ctx.lineTo(gx + 5, gy);
-        ctx.lineTo(gx, gy + 5);
-        ctx.lineTo(gx - 5, gy);
+        ctx.moveTo(gx, gy - 14);
+        ctx.lineTo(gx + 14, gy);
+        ctx.lineTo(gx, gy + 14);
+        ctx.lineTo(gx - 14, gy);
         ctx.closePath();
         ctx.fill();
       }
     }
-    ctx.fillStyle = '#f8d984';
-    ctx.font = '800 24px -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('✦', x + cellW * 0.5, y + cellH * 0.5);
+
+    ctx.fillStyle = '#fde08d';
+    ctx.beginPath();
+    const cx = x + cellW * 0.5;
+    const cy = y + cellH * 0.5;
+    ctx.moveTo(cx, cy - 44);
+    ctx.quadraticCurveTo(cx + 10, cy - 10, cx + 44, cy);
+    ctx.quadraticCurveTo(cx + 10, cy + 10, cx, cy + 44);
+    ctx.quadraticCurveTo(cx - 10, cy + 10, cx - 44, cy);
+    ctx.quadraticCurveTo(cx - 10, cy - 10, cx, cy - 44);
+    ctx.closePath();
+    ctx.fill();
   }
 
   // Row 4, Col 1: Engraved Golden Token Prize Brick face
@@ -455,16 +545,16 @@ export function buildCardAtlasCanvas(): HTMLCanvasElement {
     ctx.fillRect(x, y, cellW, cellH);
 
     ctx.strokeStyle = '#fff9d6';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(x + 6, y + 6, cellW - 12, cellH - 12);
+    ctx.lineWidth = 10;
+    ctx.strokeRect(x + 18, y + 18, cellW - 36, cellH - 36);
 
     ctx.fillStyle = '#4a2600';
-    ctx.font = '900 34px -apple-system, sans-serif';
+    ctx.font = '900 104px -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('⚡', x + cellW * 0.5, y + cellH * 0.38);
 
-    ctx.font = '900 18px -apple-system, sans-serif';
+    ctx.font = '900 54px -apple-system, sans-serif';
     ctx.fillText('TOKEN', x + cellW * 0.5, y + cellH * 0.68);
   }
 

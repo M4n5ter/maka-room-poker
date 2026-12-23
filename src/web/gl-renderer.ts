@@ -19,6 +19,8 @@ import {
   buildOvalRailMesh,
   buildSphereMesh,
   buildVisorBrimMesh,
+  CARD_ATLAS_CELL_H,
+  CARD_ATLAS_CELL_W,
   CARD_ATLAS_COLS,
   CARD_ATLAS_ROWS,
   cardCodeToAtlasCell,
@@ -51,11 +53,13 @@ export interface ScreenAnchor {
 export interface SceneScreenAnchors {
   dealerBubble: ScreenAnchor;
   potCenter: ScreenAnchor;
+  boardCenter: ScreenAnchor;
   seats: Array<{
     seatIdx: number;
     badge: ScreenAnchor;
     bubble: ScreenAnchor;
     bet: ScreenAnchor;
+    card: ScreenAnchor;
   }>;
 }
 
@@ -75,12 +79,14 @@ uniform mat4 uVP;
 
 out vec3 vWorldPos;
 out vec3 vWorldNorm;
+out vec3 vLocalNorm;
 out vec2 vUv;
 
 void main() {
   vec4 wp = uModel * vec4(aPos, 1.0);
   vWorldPos = wp.xyz;
   vWorldNorm = normalize(mat3(uModel) * aNorm);
+  vLocalNorm = aNorm;
   vUv = aUv;
   gl_Position = uVP * wp;
 }
@@ -90,6 +96,7 @@ const FRAG_SRC = `#version 300 es
 precision highp float;
 in vec3 vWorldPos;
 in vec3 vWorldNorm;
+in vec3 vLocalNorm;
 in vec2 vUv;
 
 uniform vec4 uColor;
@@ -99,6 +106,7 @@ uniform float uEmissive;
 uniform float uUseTex;
 uniform vec4 uUvRect;
 uniform float uFeltMode;
+uniform float uCardMode;
 uniform sampler2D uAtlas;
 
 out vec4 fragColor;
@@ -108,6 +116,34 @@ void main() {
   vec3 V = normalize(uCameraPos - vWorldPos);
   vec3 baseRgb = uColor.rgb;
   float alpha = uColor.a;
+
+  if (uCardMode > 0.5) {
+    vec3 cardRgb;
+    if (vLocalNorm.y > 0.5) {
+      vec2 atlasUv = uUvRect.xy + vUv * uUvRect.zw;
+      cardRgb = texture(uAtlas, atlasUv).rgb;
+    } else if (vLocalNorm.y < -0.5) {
+      vec2 pad = vec2(1.5 / 3952.0, 1.5 / 2130.0);
+      vec2 backOrigin = vec2(0.0, 4.0 / 5.0) + pad;
+      vec2 backSize = vec2(1.0 / 13.0, 1.0 / 5.0) - pad * 2.0;
+      cardRgb = texture(uAtlas, backOrigin + vUv * backSize).rgb;
+    } else {
+      cardRgb = vec3(0.88, 0.90, 0.94);
+    }
+    vec3 lampPosC = vec3(0.0, 7.6, 0.4);
+    vec3 Lc = normalize(lampPosC - vWorldPos);
+    float distC = length(lampPosC - vWorldPos);
+    float attenC = 1.0 / (1.0 + 0.012 * distC * distC);
+    float wrapC = clamp((dot(N, Lc) + 0.45) / 1.45, 0.0, 1.0);
+    vec3 Hc = normalize(Lc + V);
+    float specC = pow(max(dot(N, Hc), 0.0), 36.0) * 0.14 * attenC;
+    // Keep white card faces crisp & bright on dark felt without tone-map greying or blown-out red/black contrast
+    float cardLight = clamp(0.84 + 0.19 * wrapC * attenC, 0.85, 1.02);
+    vec3 cardOut = cardRgb * cardLight + vec3(1.0, 0.97, 0.9) * specC;
+    cardOut += vec3(0.14, 0.11, 0.02) * uEmissive;
+    fragColor = vec4(clamp(cardOut, 0.0, 1.0), alpha);
+    return;
+  }
 
   if (uUseTex > 0.5) {
     vec2 atlasUv = uUvRect.xy + vUv * uUvRect.zw;
@@ -221,6 +257,7 @@ export class PokerWebGLRenderer {
       'uUseTex',
       'uUvRect',
       'uFeltMode',
+      'uCardMode',
       'uAtlas',
     ]) {
       this.uniforms[name] = gl.getUniformLocation(prog, name);
@@ -243,6 +280,16 @@ export class PokerWebGLRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const anisoExt =
+      gl.getExtension('EXT_texture_filter_anisotropic') ||
+      gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic') ||
+      gl.getExtension('MOZ_EXT_texture_filter_anisotropic');
+    if (anisoExt) {
+      const maxAniso = gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number;
+      if (maxAniso > 1) {
+        gl.texParameterf(gl.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(16, maxAniso));
+      }
+    }
     this.atlasTex = tex;
 
     gl.enable(gl.DEPTH_TEST);
@@ -321,6 +368,7 @@ export class PokerWebGLRenderer {
       metallic?: number;
       emissive?: number;
       feltMode?: boolean;
+      cardMode?: boolean;
       atlasCell?: { col: number; row: number };
     },
   ): void {
@@ -331,11 +379,20 @@ export class PokerWebGLRenderer {
     gl.uniform1f(this.uniforms.uMetallic, opts?.metallic ?? 0.08);
     gl.uniform1f(this.uniforms.uEmissive, opts?.emissive ?? 0.0);
     gl.uniform1f(this.uniforms.uFeltMode, opts?.feltMode ? 1.0 : 0.0);
+    gl.uniform1f(this.uniforms.uCardMode, opts?.cardMode ? 1.0 : 0.0);
     if (opts?.atlasCell) {
-      const u = opts.atlasCell.col / CARD_ATLAS_COLS;
-      const v = opts.atlasCell.row / CARD_ATLAS_ROWS;
+      const padU = 1.5 / (CARD_ATLAS_COLS * CARD_ATLAS_CELL_W);
+      const padV = 1.5 / (CARD_ATLAS_ROWS * CARD_ATLAS_CELL_H);
+      const u = opts.atlasCell.col / CARD_ATLAS_COLS + padU;
+      const v = opts.atlasCell.row / CARD_ATLAS_ROWS + padV;
       gl.uniform1f(this.uniforms.uUseTex, 1.0);
-      gl.uniform4f(this.uniforms.uUvRect, u, v, 1 / CARD_ATLAS_COLS, 1 / CARD_ATLAS_ROWS);
+      gl.uniform4f(
+        this.uniforms.uUvRect,
+        u,
+        v,
+        1 / CARD_ATLAS_COLS - padU * 2,
+        1 / CARD_ATLAS_ROWS - padV * 2,
+      );
     } else {
       gl.uniform1f(this.uniforms.uUseTex, 0.0);
       gl.uniform4f(this.uniforms.uUvRect, 0, 0, 1, 1);
@@ -384,6 +441,18 @@ export class PokerWebGLRenderer {
     // 3. Seated soft-body clay players + their cards + street bet stacks
     const maxSeats = view?.maxSeats ?? 8;
     const mySeatIdx = view?.mySeatIdx ?? null;
+    const isShowdown = view?.phase === 'showdown';
+    const winnerSeatSet = new Set<number>();
+    const winningCardCodes = new Set<string>();
+    if (isShowdown && view?.lastResult && !view.lastResult.endedByFold) {
+      for (const w of view.lastResult.winners) {
+        winnerSeatSet.add(w.seatIdx);
+        if (w.hand?.bestFive) {
+          for (const code of w.hand.bestFive) winningCardCodes.add(code);
+        }
+      }
+    }
+
     if (view) {
       for (let i = 0; i < view.seats.length; i++) {
         const seat = view.seats[i];
@@ -395,13 +464,22 @@ export class PokerWebGLRenderer {
         }
         this.renderSeatClayCharacter(gl, world, seat, mySeatIdx, maxSeats);
 
-        // Seat's hole cards on felt (unless currently flying)
+        // Seat's hole cards on felt: enlarged, tilted toward camera, tucked cleanly between badge and board
         if (seat.cardCount > 0 && !seat.folded) {
+          const isFaceUp = Boolean(seat.holeCards && seat.holeCards.length > 0);
+          const cardScale = isFaceUp ? 0.83 : 0.76;
+          const spreadX = isFaceUp ? 0.295 : 0.25;
+          const tiltRx = 0.35; // ~20 deg pitch toward camera to eliminate perspective squash
+          const isWinnerSeat = winnerSeatSet.has(seat.seatIdx);
           for (let c = 0; c < seat.cardCount; c++) {
             const code = seat.holeCards ? seat.holeCards[c] ?? null : null;
-            const cx = anchor.cardPos[0] + (c === 0 ? -0.22 : 0.22);
+            const cx = anchor.cardPos[0] + (c === 0 ? -spreadX : spreadX);
             const cz = anchor.cardPos[2];
-            this.drawCard3D(gl, cx, 0.045 + c * 0.008, cz, 0, (c === 0 ? -0.1 : 0.1), 0, code, 0.62);
+            const isWinCard = Boolean(
+              isShowdown && isWinnerSeat && code && (winningCardCodes.size === 0 || winningCardCodes.has(code)),
+            );
+            const cy = 0.19 + c * 0.01 + (isWinCard ? 0.045 : 0);
+            this.drawCard3D(gl, cx, cy, cz, tiltRx, c === 0 ? -0.055 : 0.055, 0, code, cardScale, isWinCard);
           }
         }
 
@@ -418,10 +496,15 @@ export class PokerWebGLRenderer {
         }
       }
 
-      // 4. Community cards across center felt
+      // 4. Community cards across center felt: ~1.35x enlarged, 16 deg camera tilt, clean breathing room
+      const boardScale = 1.1;
+      const boardTiltRx = 0.28; // ~16 deg pitch toward camera
       for (let i = 0; i < view.communityCards.length; i++) {
-        const cx = (i - 2) * 0.94;
-        this.drawCard3D(gl, cx, 0.055, -0.25, 0, 0, 0, view.communityCards[i]!, 0.82);
+        const code = view.communityCards[i]!;
+        const cx = (i - 2) * 0.85;
+        const isWinCard = Boolean(isShowdown && winningCardCodes.has(code));
+        const cy = 0.2 + (isWinCard ? 0.045 : 0);
+        this.drawCard3D(gl, cx, cy, -0.24, boardTiltRx, 0, 0, code, boardScale, isWinCard);
       }
 
       // 5. Central pot chip mountain
@@ -430,7 +513,7 @@ export class PokerWebGLRenderer {
         for (let s = 0; s < stacks; s++) {
           const ang = (s / stacks) * Math.PI * 2 + 0.4;
           const rad = stacks === 1 ? 0 : 0.34;
-          this.drawChipStack(gl, Math.cos(ang) * rad, 0.72 + Math.sin(ang) * rad * 0.7, Math.ceil(view.potTotal / stacks), 1.08);
+          this.drawChipStack(gl, Math.cos(ang) * rad, 0.88 + Math.sin(ang) * rad * 0.65, Math.ceil(view.potTotal / stacks), 1.08);
         }
       }
     }
@@ -697,15 +780,27 @@ export class PokerWebGLRenderer {
     rz: number,
     code: string | null,
     scale: number,
+    highlight = false,
   ): void {
-    this.drawShadowDisk(gl, x, z, 0.36 * scale, 0.48 * scale, 0.22);
+    const shadowZ = z + Math.sin(rx) * 0.12 * scale;
+    this.drawShadowDisk(gl, x, shadowZ, 0.37 * scale, 0.48 * scale, highlight ? 0.28 : 0.24);
+    if (highlight) {
+      // Crisp golden showdown halo rim slightly behind winning card
+      this.drawMesh(
+        gl,
+        'box',
+        mat4TRS(x, y - 0.016, z, rx, ry, rz, 0.77 * scale, 0.018, 1.05 * scale),
+        [1.0, 0.82, 0.22, 0.95],
+        { metallic: 0.25, emissive: 0.9 },
+      );
+    }
     const cell = cardCodeToAtlasCell(code);
     this.drawMesh(
       gl,
       'box',
-      mat4TRS(x, y, z, rx, ry, rz, 0.68 * scale, 0.025, 0.96 * scale),
+      mat4TRS(x, y, z, rx, ry, rz, 0.68 * scale, 0.028, 0.96 * scale),
       [1, 1, 1, 1],
-      { metallic: 0.12, atlasCell: cell },
+      { metallic: 0.08, emissive: highlight ? 0.45 : 0.0, cardMode: true, atlasCell: cell },
     );
   }
 
@@ -786,27 +881,29 @@ export class PokerWebGLRenderer {
       this.cssWidth,
       this.cssHeight,
     );
-    const potCenter = projectWorldToScreen(vp, 0, 0.45, 0.72, this.cssWidth, this.cssHeight);
+    const potCenter = projectWorldToScreen(vp, 0, 0.45, 0.88, this.cssWidth, this.cssHeight);
+    const boardCenter = projectWorldToScreen(vp, 0, 0.2, -0.24, this.cssWidth, this.cssHeight);
 
     const maxSeats = view?.maxSeats ?? 8;
     const mySeatIdx = view?.mySeatIdx ?? null;
     const seats: SceneScreenAnchors['seats'] = [];
     for (let i = 0; i < maxSeats; i++) {
       const anchor = getSeatWorldAnchor(i, mySeatIdx, maxSeats);
-      // Keep badge snug against each clay character without pushing bottom seats behind the action dock
-      const badgeOffsetZ = anchor.pos[2] > 1.8 ? 0.18 : anchor.pos[2] > 0 ? 0.34 : -0.25;
+      // Push side badges slightly outward on X so they never touch the enlarged hole cards
+      const badgeOffsetZ = anchor.pos[2] > 1.8 ? 0.22 : anchor.pos[2] > 0 ? 0.36 : -0.28;
       const badge = projectWorldToScreen(
         vp,
-        anchor.pos[0] * 0.96,
+        anchor.pos[0] * 1.03,
         0.16,
         anchor.pos[2] + badgeOffsetZ,
         this.cssWidth,
         this.cssHeight,
       );
-      const bubble = projectWorldToScreen(vp, anchor.pos[0], 1.68, anchor.pos[2], this.cssWidth, this.cssHeight);
+      const bubble = projectWorldToScreen(vp, anchor.pos[0] * 1.05, 1.84, anchor.pos[2], this.cssWidth, this.cssHeight);
       const bet = projectWorldToScreen(vp, anchor.betPos[0], 0.42, anchor.betPos[2], this.cssWidth, this.cssHeight);
-      seats.push({ seatIdx: i, badge, bubble, bet });
+      const card = projectWorldToScreen(vp, anchor.cardPos[0], 0.2, anchor.cardPos[2], this.cssWidth, this.cssHeight);
+      seats.push({ seatIdx: i, badge, bubble, bet, card });
     }
-    return { dealerBubble, potCenter, seats };
+    return { dealerBubble, potCenter, boardCenter, seats };
   }
 }

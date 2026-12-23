@@ -106,7 +106,7 @@ test('verifies v0.2 manifest, Rust-compatible content_digest in plugin.maka-plug
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'maka.extension.json'), 'utf8'));
   assert.equal(manifest.id, 'm4n5ter.room-poker');
-  assert.equal(manifest.version, '0.2.0');
+  assert.equal(manifest.version, '0.2.1');
   assert.equal(manifest.version, pkg.version);
   assert.equal(manifest.roomSpaces.length, 1);
   assert.equal(manifest.roomSpaces[0].id, 'poker');

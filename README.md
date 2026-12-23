@@ -1,6 +1,12 @@
-# maka-room-poker (`v0.2.0`)
+# maka-room-poker (`v0.2.1`)
 
 2.5D Ragdoll Clay Dealer & No-Limit Texas Hold'em Room Space plugin for [Maka](https://github.com/apache/maka) — mix humans, Room AI Agents, and built-in strategy bots freely around a 2–8 seat oblique WebGL2 poker table, with live **Model Token Prize Pools** (`window.SpaceBridge.modelShare`), mid-hand stake escalations, strict per-seat private hole-card & `inviteToken` isolation, and 60Hz live chip-drag datagrams.
+
+## What's New in `v0.2.1`
+
+- **Broadcast Jumbo-Index High-Contrast Playing Cards**: Upgraded card atlas to 304×426 per card with anisotropic filtering, pure bright white faces (`#FFFFFF`), bold crisp borders, oversized rank typography, and custom vector suit pips (`#0f172a` / `#dc2626`) plus dedicated self-lit card shading so every board and hole card reads effortlessly even in compact 1000×680 embedded rooms.
+- **Enlarged & Camera-Tilted Table Layout**: Enlarged community cards (~1.41×, 16° camera tilt) and seat hole cards (~1.42× face-up, 20° tilt) tucked inward away from side seat HUD badges, with golden showdown glow rings highlighting winning 5-card combinations.
+- **Collision-Free Speech Bubbles**: Deterministic screen-space bubble placement and z-index layering prevent seat speech bubbles from overlapping any player name badge or neighboring bubble at full 8-seat tables.
 
 ## What's New in `v0.2.0`
 

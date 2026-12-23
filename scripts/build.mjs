@@ -63,7 +63,7 @@ function buildHostBundle() {
   ];
 
   const output = [
-    '// Built by scripts/build.mjs — Maka Texas Hold\'em Room Space Host (v0.2.0)',
+    '// Built by scripts/build.mjs — Maka Texas Hold\'em Room Space Host (v0.2.1)',
     ...parts,
     '',
     'export { CHIP_DRAG_DATAGRAM_BYTES, CHIP_DRAG_DATAGRAM_VERSION, encodeChipDragDatagram, decodeChipDragDatagram, evaluateBestHand, compareHands, buildSidePots, settlePots };',

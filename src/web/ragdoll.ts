@@ -156,8 +156,8 @@ export function getSeatWorldAnchor(
   const pz = sa * rzSeat;
   const facingYaw = Math.atan2(-px, -pz);
 
-  const cardPos: Vec3 = [ca * (TABLE_RX - 0.95), 0.05, sa * (TABLE_RZ - 0.72)];
-  const betPos: Vec3 = [ca * (TABLE_RX - 1.85), 0.04, sa * (TABLE_RZ - 1.32)];
+  const cardPos: Vec3 = [ca * (TABLE_RX - 1.15), 0.05, sa * (TABLE_RZ - 0.78)];
+  const betPos: Vec3 = [ca * (TABLE_RX - 2.15), 0.04, sa * (TABLE_RZ - 1.44)];
   return { pos: [px, 0, pz], cardPos, betPos, facingYaw, angle };
 }
 
