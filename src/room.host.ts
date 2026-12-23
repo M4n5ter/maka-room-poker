@@ -639,17 +639,34 @@ export function defineSpace<State = unknown, Config = Record<string, unknown>, V
   });
 }
 
-function dispatchOutcome(outcome: EngineMutationOutcome, ctx?: SpaceActionContext): SpaceActionOutcome {
+function resolveActingAgentWake(state: PokerTableState): string[] {
+  if (state.phase === 'waiting' || state.phase === 'showdown' || state.actingSeatIdx === null) {
+    return [];
+  }
+  const actor = state.seats[state.actingSeatIdx];
+  if (!actor || actor.kind !== 'agent' || actor.isBot || !actor.connected) {
+    return [];
+  }
+  return [actor.seatId];
+}
+
+function dispatchOutcome(
+  outcome: EngineMutationOutcome,
+  ctx?: SpaceActionContext,
+  wake?: readonly string[],
+): SpaceActionOutcome {
   if (outcome.ok && ctx?.emit) {
     for (const ev of outcome.events) {
       ctx.emit(ev.kind, ev.payload);
     }
   }
+  const resolvedWake = outcome.ok && wake && wake.length > 0 ? [...wake] : undefined;
   return {
     ok: outcome.ok,
     ...(outcome.error ? { error: outcome.error } : {}),
     // Avoid double-emitting events when SpaceHostRuntime already captured them via ctx.emit.
     ...(ctx?.emit ? {} : { events: outcome.events }),
+    ...(resolvedWake ? { wake: resolvedWake } : {}),
   };
 }
 
@@ -703,7 +720,11 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
         additionalProperties: false,
       },
       handle(state, seat, _input, ctx) {
-        return dispatchOutcome(standUp(state, seat), ctx);
+        const prevActor = state.actingSeatIdx;
+        const prevPhase = state.phase;
+        const outcome = standUp(state, seat);
+        const turnHandedOver = state.actingSeatIdx !== prevActor || state.phase !== prevPhase;
+        return dispatchOutcome(outcome, ctx, turnHandedOver ? resolveActingAgentWake(state) : undefined);
       },
     },
 
@@ -737,7 +758,8 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
         if (turn !== undefined && turn !== expected) {
           return { ok: false, error: `stale_turn: expected ${expected}, got ${turn}` };
         }
-        return dispatchOutcome(startHand(state, seat), ctx);
+        const outcome = startHand(state, seat);
+        return dispatchOutcome(outcome, ctx, resolveActingAgentWake(state));
       },
     },
 
@@ -752,7 +774,8 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
         additionalProperties: false,
       },
       handle(state, seat, input, ctx) {
-        return dispatchOutcome(applyBettingAction(state, seat, 'fold', { turn: readTurn(input), say: readSay(input) }), ctx);
+        const outcome = applyBettingAction(state, seat, 'fold', { turn: readTurn(input), say: readSay(input) });
+        return dispatchOutcome(outcome, ctx, resolveActingAgentWake(state));
       },
     },
 
@@ -767,7 +790,8 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
         additionalProperties: false,
       },
       handle(state, seat, input, ctx) {
-        return dispatchOutcome(applyBettingAction(state, seat, 'check', { turn: readTurn(input), say: readSay(input) }), ctx);
+        const outcome = applyBettingAction(state, seat, 'check', { turn: readTurn(input), say: readSay(input) });
+        return dispatchOutcome(outcome, ctx, resolveActingAgentWake(state));
       },
     },
 
@@ -782,7 +806,8 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
         additionalProperties: false,
       },
       handle(state, seat, input, ctx) {
-        return dispatchOutcome(applyBettingAction(state, seat, 'call', { turn: readTurn(input), say: readSay(input) }), ctx);
+        const outcome = applyBettingAction(state, seat, 'call', { turn: readTurn(input), say: readSay(input) });
+        return dispatchOutcome(outcome, ctx, resolveActingAgentWake(state));
       },
     },
 
@@ -804,14 +829,12 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
         additionalProperties: false,
       },
       handle(state, seat, input, ctx) {
-        return dispatchOutcome(
-          applyBettingAction(state, seat, 'raise', {
-            amount: input?.amount as number,
-            turn: readTurn(input),
-            say: readSay(input),
-          }),
-          ctx,
-        );
+        const outcome = applyBettingAction(state, seat, 'raise', {
+          amount: input?.amount as number,
+          turn: readTurn(input),
+          say: readSay(input),
+        });
+        return dispatchOutcome(outcome, ctx, resolveActingAgentWake(state));
       },
     },
 
@@ -826,7 +849,8 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
         additionalProperties: false,
       },
       handle(state, seat, input, ctx) {
-        return dispatchOutcome(applyBettingAction(state, seat, 'all_in', { turn: readTurn(input), say: readSay(input) }), ctx);
+        const outcome = applyBettingAction(state, seat, 'all_in', { turn: readTurn(input), say: readSay(input) });
+        return dispatchOutcome(outcome, ctx, resolveActingAgentWake(state));
       },
     },
 
@@ -893,7 +917,8 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
         additionalProperties: false,
       },
       handle(state, _seat, input, ctx) {
-        return dispatchOutcome(stepBot(state, readTurn(input)), ctx);
+        const outcome = stepBot(state, readTurn(input));
+        return dispatchOutcome(outcome, ctx, resolveActingAgentWake(state));
       },
     },
 
@@ -1028,15 +1053,9 @@ export const pokerDefinition: SpaceDefinition<PokerTableState, TableConfig, Poke
   },
 
   agent: {
-    wakeupOn: [
-      'turn_changed',
-      'hand_started',
-      'street_dealt',
-      'showdown',
-      'prize_pledged',
-      'prize_escalated',
-      'prize_unlocked',
-    ],
+    // Targeted turn wakeups are returned explicitly via outcome.wake = [actingSeat.seatId]
+    // so only the single acting AI Agent is woken per turn instead of broadcasting to the whole table.
+    wakeupOn: [],
   },
 };
 

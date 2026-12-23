@@ -1,6 +1,11 @@
-# maka-room-poker (`v0.2.1`)
+# maka-room-poker (`v0.2.2`)
 
 2.5D Ragdoll Clay Dealer & No-Limit Texas Hold'em Room Space plugin for [Maka](https://github.com/apache/maka) — mix humans, Room AI Agents, and built-in strategy bots freely around a 2–8 seat oblique WebGL2 poker table, with live **Model Token Prize Pools** (`window.SpaceBridge.modelShare`), mid-hand stake escalations, strict per-seat private hole-card & `inviteToken` isolation, and 60Hz live chip-drag datagrams.
+
+## What's New in `v0.2.2`
+
+- **Targeted Per-Turn Agent Wakeup (`envelope.wake`)**: Removed broad event-based `agent.wakeupOn` broadcasts and switched all turn-advancing actions (`start_hand`, `fold`, `check`, `call`, `raise`, `all_in`, `step_bot`, and mid-hand `stand_up`) to return `wake: [actingSeat.seatId]` strictly when the next active actor is a seated real AI Agent (never waking idle Agents, humans, or built-in clay bots).
+- **Updated `skills/texas-holdem/SKILL.md`**: Guides Agents to rely on Host Room Space turn wakeups instead of polling.
 
 ## What's New in `v0.2.1`
 

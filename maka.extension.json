@@ -4,7 +4,7 @@
   "displayName": "Texas Hold'em Poker",
   "icon": "cards",
   "description": "2.5D ragdoll clay dealer & oblique WebGL2 No-Limit Texas Hold'em Room Space for Maka: free-mix humans, AI agents, and built-in bots with live Model Token Prize Pools, mid-hand escalation, strict per-seat private hole-card/inviteToken isolation, and 60Hz chip-drag datagrams.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "localizations": {
     "en": {
       "displayName": "Texas Hold'em Poker",

@@ -1,6 +1,6 @@
 {
   "name": "maka-room-poker",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "description": "No-Limit Texas Hold'em Room Space plugin for Maka (human + multi-AI agent table with strict private hole-card projection and 60Hz chip-drag datagrams)",

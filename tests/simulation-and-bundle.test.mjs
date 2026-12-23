@@ -48,9 +48,14 @@ test('runs a 25-hand human + 3 AI agent simulation through SpaceHostRuntime & __
 
     const startRes = runtime.act(players[0].seatId, { action: 'start_hand' });
     assert.equal(startRes.reply.ok, true, `Hand ${hand} failed to start: ${startRes.reply.error}`);
-    assert.ok(startRes.wake.length > 0, 'Agent wakeupOn should trigger on hand_started / turn_changed');
 
     const startedView = runtime.observe(players[0].seatId).view;
+    const firstActor = startedView.actingSeatIdx !== null ? players[startedView.actingSeatIdx] : null;
+    assert.deepEqual(
+      startRes.wake,
+      firstActor && firstActor.kind === 'agent' ? [firstActor.seatId] : [],
+      `Hand ${hand} start_hand should wake strictly the first acting AI Agent (or none for human)`,
+    );
     dealerHistory.push(startedView.dealerSeatIdx);
 
     let safetySteps = 0;
@@ -84,6 +89,16 @@ test('runs a 25-hand human + 3 AI agent simulation through SpaceHostRuntime & __
         res = runtime.act(actor.seatId, { action: 'fold', turn: snap.turn });
       }
       assert.equal(res.reply.ok, true, `Hand ${hand} step ${safetySteps} failed: ${res.reply.error}`);
+      const nextView = runtime.observe(players[0].seatId).view;
+      const nextActor =
+        nextView.phase !== 'showdown' && nextView.phase !== 'waiting' && nextView.actingSeatIdx !== null
+          ? players[nextView.actingSeatIdx]
+          : null;
+      assert.deepEqual(
+        res.wake,
+        nextActor && nextActor.kind === 'agent' ? [nextActor.seatId] : [],
+        `Hand ${hand} step ${safetySteps} wake must strictly target only the next acting AI Agent`,
+      );
     }
 
     const endView = runtime.observe(players[0].seatId).view;
@@ -106,7 +121,7 @@ test('verifies v0.2 manifest, Rust-compatible content_digest in plugin.maka-plug
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'maka.extension.json'), 'utf8'));
   assert.equal(manifest.id, 'm4n5ter.room-poker');
-  assert.equal(manifest.version, '0.2.1');
+  assert.equal(manifest.version, '0.2.2');
   assert.equal(manifest.version, pkg.version);
   assert.equal(manifest.roomSpaces.length, 1);
   assert.equal(manifest.roomSpaces[0].id, 'poker');
